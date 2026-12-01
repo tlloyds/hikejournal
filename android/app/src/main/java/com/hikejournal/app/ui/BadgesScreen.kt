@@ -67,6 +67,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hikejournal.app.AppState
@@ -75,6 +76,7 @@ import com.hikejournal.app.data.BadgeFinish
 import com.hikejournal.app.data.BadgeMetric
 import com.hikejournal.app.data.BadgeSymbol
 import com.hikejournal.app.data.TrailBadge
+import com.hikejournal.app.data.TrailBadgeDefinition
 import com.hikejournal.app.data.calculateTrailBadges
 import com.hikejournal.app.ui.theme.Fern
 import com.hikejournal.app.ui.theme.Ink
@@ -197,9 +199,10 @@ private fun BadgesHeader(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 MedalSeal(
-                    badge = nextBadge,
+                    definition = nextBadge.definition,
                     modifier = Modifier.size(102.dp),
-                    forcePreview = true,
+                    active = true,
+                    symbolSize = 34.dp,
                 )
                 Column(Modifier.weight(1f).padding(start = 16.dp)) {
                     Text("NEXT MEDAL", style = MaterialTheme.typography.labelLarge, color = Paper)
@@ -316,7 +319,7 @@ private fun BadgeTile(
                 .alpha(if (badge.earned) 1f else 0.76f),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MedalSeal(badge = badge, modifier = Modifier.size(86.dp))
+            MedalSeal(badge.definition, Modifier.size(86.dp), active = badge.earned)
             Text(
                 badge.definition.title,
                 style = MaterialTheme.typography.labelLarge,
@@ -340,13 +343,13 @@ private fun BadgeTile(
 }
 
 @Composable
-private fun MedalSeal(
-    badge: TrailBadge,
-    modifier: Modifier = Modifier,
-    forcePreview: Boolean = false,
+internal fun MedalSeal(
+    definition: TrailBadgeDefinition,
+    modifier: Modifier,
+    active: Boolean,
+    symbolSize: Dp = 28.dp,
 ) {
-    val active = badge.earned || forcePreview
-    val palette = medalPalette(badge.definition.finish, active)
+    val palette = medalPalette(definition.finish, active)
     Box(modifier, contentAlignment = Alignment.Center) {
         Canvas(Modifier.fillMaxSize()) {
             val centerX = size.width / 2f
@@ -407,10 +410,10 @@ private fun MedalSeal(
             }
         }
         Icon(
-            badge.definition.symbol.icon(),
+            definition.symbol.icon(),
             contentDescription = null,
             tint = palette.icon,
-            modifier = Modifier.size(if (forcePreview) 34.dp else 28.dp).graphicsLayer {
+            modifier = Modifier.size(symbolSize).graphicsLayer {
                 translationY = -size.height * 0.055f
             },
         )
@@ -435,7 +438,8 @@ private fun BadgeDetailSheet(
             Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            MedalSeal(badge, Modifier.size(138.dp), forcePreview = badge.earned)
+            MedalSeal(badge.definition, Modifier.size(138.dp), active = badge.earned,
+                symbolSize = if (badge.earned) 34.dp else 28.dp)
             Text(
                 if (badge.earned) "MEDAL EARNED" else badge.definition.category.label.uppercase(Locale.US),
                 style = MaterialTheme.typography.labelSmall,

@@ -66,6 +66,7 @@ import com.hikejournal.app.data.FieldMark
 import com.hikejournal.app.data.Sighting
 import com.hikejournal.app.tracking.TrackingSnapshot
 import com.hikejournal.app.tracking.TrackingStatus
+import com.hikejournal.app.ui.theme.Fern
 import com.hikejournal.app.ui.theme.Moss
 import com.hikejournal.app.ui.theme.Paper
 import com.hikejournal.app.ui.theme.Trail
@@ -416,7 +417,7 @@ private fun TrackingControls(
             enabled = !tracking.isBusy && tracking.currentPoint != null,
             modifier = Modifier.fillMaxWidth().padding(top = 14.dp).height(58.dp),
             colors = ButtonDefaults.buttonColors(
-                containerColor = Color(0xFFE7B868),
+                containerColor = Fern,
                 contentColor = Moss,
             ),
             shape = RoundedCornerShape(5.dp),

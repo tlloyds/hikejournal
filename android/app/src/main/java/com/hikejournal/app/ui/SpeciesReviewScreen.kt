@@ -552,7 +552,7 @@ private fun ReviewItemContent(
         }
 
         item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 22.dp)) {
+            Column(Modifier.fillMaxWidth().background(Color.White).padding(horizontal = 20.dp, vertical = 22.dp)) {
                 if (item.candidates.isEmpty()) {
                     val photoSynced = reviewPhotoIsSynced(item)
                     Text(

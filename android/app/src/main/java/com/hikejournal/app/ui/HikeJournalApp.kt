@@ -2800,7 +2800,7 @@ private fun JournalHero(
                 }
             }
         }
-        BrandWordmark(Modifier.width(160.dp).height(52.dp).align(Alignment.BottomStart).padding(20.dp))
+        BrandWordmark(Modifier.align(Alignment.BottomStart).padding(20.dp).width(160.dp).height(52.dp))
     }
 }
 
