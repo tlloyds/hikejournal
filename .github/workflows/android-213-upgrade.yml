@@ -23,12 +23,14 @@ jobs:
       - name: Start an Android 15 emulator
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           sudo chmod 666 /dev/kvm
           image='system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' "$image" >/tmp/sdk-install.log
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platform-tools' 'emulator' "$image" >/tmp/sdk-install.log
           echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name hj213 --package "$image"
           nohup "$ANDROID_HOME/emulator/emulator" -avd hj213 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >/tmp/hj-emulator.log 2>&1 &
-          timeout 240 adb wait-for-device
+          timeout 240 adb wait-for-device || { tail -80 /tmp/hj-emulator.log; exit 1; }
           timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
           adb shell input keyevent 82
       - name: Upgrade build 212 in place and launch build 213
