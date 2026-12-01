@@ -1,0 +1,55 @@
+name: Verify Android build 213 upgrade
+on:
+  push:
+    branches: [verify/android-build-213-upgrade]
+permissions:
+  contents: write
+jobs:
+  upgrade:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
+    steps:
+      - name: Retrieve the two signed APKs and verify their hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download v0.12.3 -R "$GITHUB_REPOSITORY" -p 'HikeJournal-v0.12.3.apk' -O build212.apk
+          gh release download android-v0.12.3-design-polish -R "$GITHUB_REPOSITORY" -p 'HikeJournal-v0.12.3.apk' -O build213.apk
+          sha256sum -c <<'HASHES'
+          fc4d6db250cb8514f4f02e82c68d40687d32a9ffc2957ed196fd854209f359d4  build212.apk
+          9f7112a4ba15e46bb1d9b64f033c632712801163b715c8208c2ea67cfd9e4ce8  build213.apk
+          HASHES
+      - name: Start an Android 15 emulator
+        run: |
+          set -euo pipefail
+          sudo chmod 666 /dev/kvm
+          image='system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'emulator' "$image" >/tmp/sdk-install.log
+          echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --name hj213 --package "$image"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd hj213 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect >/tmp/hj-emulator.log 2>&1 &
+          timeout 240 adb wait-for-device
+          timeout 300 bash -c 'until [[ "$(adb shell getprop sys.boot_completed | tr -d "\r")" == 1 ]]; do sleep 2; done'
+          adb shell input keyevent 82
+      - name: Upgrade build 212 in place and launch build 213
+        run: |
+          set -euo pipefail
+          pkg=com.hikejournal.app
+          adb install build212.apk
+          adb shell dumpsys package "$pkg" > /tmp/before
+          grep -Eq 'versionCode=212 ' /tmp/before
+          adb shell cmd package list packages -U "$pkg" > /tmp/uid-before
+          grep -m1 'firstInstallTime=' /tmp/before > /tmp/installed-before
+          adb install -r build213.apk
+          adb shell dumpsys package "$pkg" > /tmp/after
+          grep -Eq 'versionCode=213 ' /tmp/after
+          adb shell cmd package list packages -U "$pkg" | diff -u /tmp/uid-before -
+          grep -m1 'firstInstallTime=' /tmp/after | diff -u /tmp/installed-before -
+          adb logcat -c
+          adb shell am start -W -n "$pkg/.MainActivity" | tee /tmp/launch
+          grep -q 'Status: ok' /tmp/launch
+          sleep 5
+          adb shell pidof "$pkg"
+          adb shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' > /tmp/resumed
+          grep -F "$pkg/.MainActivity" /tmp/resumed
+          if adb logcat -b crash -d | grep -F "Process: $pkg,"; then exit 1; fi
