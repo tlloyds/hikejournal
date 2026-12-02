@@ -81,6 +81,7 @@ import coil.request.ImageRequest
 import com.hikejournal.app.R
 import com.hikejournal.app.data.Photo
 import com.hikejournal.app.data.SpeciesRecord
+import com.hikejournal.app.ui.theme.Fern
 import com.hikejournal.app.ui.theme.Moss
 import com.hikejournal.app.ui.theme.MossSoft
 import com.hikejournal.app.ui.theme.Paper
@@ -184,7 +185,7 @@ internal fun SpeciesShareDialog(species: SpeciesRecord, onDismiss: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("HIKEJOURNAL", style = MaterialTheme.typography.labelSmall, color = Color(0xFFF1BE79))
+                    BrandWordmark(Modifier.width(144.dp).height(34.dp))
                     Text("Share ${species.commonName}", style = MaterialTheme.typography.headlineMedium, color = Paper,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -279,7 +280,7 @@ internal fun SpeciesShareDialog(species: SpeciesRecord, onDismiss: () -> Unit) {
             Surface(color = Color(0xF2324223), shadowElevation = 12.dp) {
                 Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)) {
                     Button(onClick = ::beginShare, enabled = !preparing && imageCount > 0,
-                        colors = ButtonDefaults.buttonColors(containerColor = Trail, contentColor = Paper),
+                        colors = ButtonDefaults.buttonColors(containerColor = Fern, contentColor = Moss),
                         modifier = Modifier.fillMaxWidth().height(52.dp)) {
                         if (preparing) CircularProgressIndicator(Modifier.size(19.dp), color = Paper, strokeWidth = 2.dp)
                         else Icon(Icons.Rounded.IosShare, null, Modifier.size(19.dp))

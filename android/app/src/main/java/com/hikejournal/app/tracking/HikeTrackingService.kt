@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -28,6 +29,7 @@ import com.google.android.gms.location.Priority
 import com.hikejournal.app.MainActivity
 import com.hikejournal.app.R
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -112,6 +114,17 @@ class HikeTrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (startupRejected) return START_NOT_STICKY
+        if (intent?.action == ACTION_ANNOUNCE_ENDED) {
+            val sessionId = intent.getStringExtra(EXTRA_SESSION_ID).orEmpty()
+            if (sessionId.isBlank()) {
+                stopServiceNow()
+                return START_NOT_STICKY
+            }
+            progressAnnouncer.announceEnded(sessionId) {
+                serviceScope.launch { stopServiceNow() }
+            }
+            return START_NOT_STICKY
+        }
         serviceScope.launch {
             try {
                 if (!recoveryComplete) {
@@ -122,7 +135,10 @@ class HikeTrackingService : Service() {
                             stopServiceNow()
                             return@launch
                         }
-                        TrackingStatus.STARTING -> repository.beginRecording()
+                        TrackingStatus.STARTING -> {
+                            val recording = repository.beginRecording()
+                            progressAnnouncer.announceStarted(recording.sessionId)
+                        }
                         else -> applySnapshot(recovered)
                     }
                 }
@@ -325,6 +341,8 @@ class HikeTrackingService : Service() {
         private const val ACTION_SYNC = "com.hikejournal.app.tracking.SYNC"
         private const val ACTION_PAUSE_CONFIRMED = "com.hikejournal.app.tracking.PAUSE_CONFIRMED"
         private const val ACTION_RESUME = "com.hikejournal.app.tracking.RESUME"
+        private const val ACTION_ANNOUNCE_ENDED = "com.hikejournal.app.tracking.ANNOUNCE_ENDED"
+        private const val EXTRA_SESSION_ID = "tracking_session_id"
         // Frequent only while a hike is actively recording. The filter rejects poor fixes, so
         // these extra checkpoints preserve turns without accepting GPS noise.
         private const val LOCATION_INTERVAL_MS = 2_000L
@@ -358,11 +376,18 @@ class HikeTrackingService : Service() {
             )
         }
 
-        fun stopAfterFinished(context: Context) {
-            context.stopService(Intent(context, HikeTrackingService::class.java))
+        fun announceFinished(context: Context, sessionId: String) {
+            ContextCompat.startForegroundService(
+                context,
+                Intent(context, HikeTrackingService::class.java)
+                    .setAction(ACTION_ANNOUNCE_ENDED)
+                    .putExtra(EXTRA_SESSION_ID, sessionId),
+            )
         }
 
-        fun stopAfterDiscard(context: Context) = stopAfterFinished(context)
+        fun stopAfterDiscard(context: Context) {
+            context.stopService(Intent(context, HikeTrackingService::class.java))
+        }
     }
 }
 
@@ -371,17 +396,47 @@ private class TrackingProgressAnnouncer(context: Context) : TextToSpeech.OnInitL
     private val preferences = appContext.getSharedPreferences("tracking_progress", Context.MODE_PRIVATE)
     private var textToSpeech: TextToSpeech? = TextToSpeech(appContext, this)
     private val pendingUtterances = ArrayDeque<Pair<String, String>>()
+    private val completionCallbacks = ConcurrentHashMap<String, () -> Unit>()
     private var ready = false
 
     override fun onInit(status: Int) {
         ready = status == TextToSpeech.SUCCESS
         if (ready) {
             textToSpeech?.language = Locale.US
+            textToSpeech?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+
+                override fun onDone(utteranceId: String?) {
+                    utteranceId?.let(::completeUtterance)
+                }
+
+                override fun onError(utteranceId: String?) {
+                    utteranceId?.let(::completeUtterance)
+                }
+            })
             pendingUtterances.forEach { (message, utteranceId) ->
                 speakNow(message, utteranceId)
             }
             pendingUtterances.clear()
+        } else {
+            pendingUtterances.forEach { (_, utteranceId) -> completeUtterance(utteranceId) }
+            pendingUtterances.clear()
         }
+    }
+
+    fun announceStarted(sessionId: String) {
+        if (preferences.getString(KEY_LAST_STARTED_SESSION_ID, null) == sessionId) return
+        preferences.edit().putString(KEY_LAST_STARTED_SESSION_ID, sessionId).apply()
+        speak("Hike started", "hike-started-$sessionId")
+    }
+
+    fun announceEnded(sessionId: String, onDone: () -> Unit) {
+        if (preferences.getString(KEY_LAST_ENDED_SESSION_ID, null) == sessionId) {
+            onDone()
+            return
+        }
+        preferences.edit().putString(KEY_LAST_ENDED_SESSION_ID, sessionId).apply()
+        speak("Hike ended", "hike-ended-$sessionId", onDone)
     }
 
     fun announce(snapshot: TrackingSnapshot) {
@@ -409,7 +464,8 @@ private class TrackingProgressAnnouncer(context: Context) : TextToSpeech.OnInitL
         speak("Hike resumed", "hike-resumed")
     }
 
-    private fun speak(message: String, utteranceId: String) {
+    private fun speak(message: String, utteranceId: String, onDone: (() -> Unit)? = null) {
+        if (onDone != null) completionCallbacks[utteranceId] = onDone
         if (ready) {
             speakNow(message, utteranceId)
         } else {
@@ -418,7 +474,17 @@ private class TrackingProgressAnnouncer(context: Context) : TextToSpeech.OnInitL
     }
 
     private fun speakNow(message: String, utteranceId: String) {
-        textToSpeech?.speak(message, TextToSpeech.QUEUE_ADD, null, utteranceId)
+        val status = textToSpeech?.speak(
+            message,
+            if (utteranceId.startsWith("hike-ended-")) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+            null,
+            utteranceId,
+        )
+        if (status == TextToSpeech.ERROR || status == null) completeUtterance(utteranceId)
+    }
+
+    private fun completeUtterance(utteranceId: String) {
+        completionCallbacks.remove(utteranceId)?.invoke()
     }
 
     fun close() {
@@ -431,6 +497,8 @@ private class TrackingProgressAnnouncer(context: Context) : TextToSpeech.OnInitL
         const val KEY_SESSION_ID = "session_id"
         const val KEY_LAST_ANNOUNCED_MILE = "last_announced_mile"
         const val KEY_LAST_ANNOUNCED_ELAPSED_MS = "last_announced_elapsed_ms"
+        const val KEY_LAST_STARTED_SESSION_ID = "last_started_session_id"
+        const val KEY_LAST_ENDED_SESSION_ID = "last_ended_session_id"
     }
 }
 

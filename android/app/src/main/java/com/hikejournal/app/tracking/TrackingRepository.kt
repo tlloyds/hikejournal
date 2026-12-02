@@ -207,7 +207,7 @@ class TrackingRepository private constructor(
                 updatedAtEpochMs = nowEpochMs,
             )
         }
-        HikeTrackingService.stopAfterFinished(appContext)
+        HikeTrackingService.announceFinished(appContext, snapshot.sessionId)
         return snapshot
     }
 

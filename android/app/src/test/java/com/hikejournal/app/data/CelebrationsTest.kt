@@ -37,6 +37,7 @@ class CelebrationsTest {
 
         assertEquals("New fern", celebration?.title)
         assertEquals("Curious Naturalist", celebration?.badgeTitle)
+        assertEquals("species_25", celebration?.earnedBadgeId)
         assertEquals("25", celebration?.highlights?.first()?.value)
     }
 
@@ -74,6 +75,7 @@ class CelebrationsTest {
 
         assertEquals("50th hike logged!", celebration?.title)
         assertEquals("Half-Century Hiker", celebration?.badgeTitle)
+        assertEquals("hikes_50", celebration?.earnedBadgeId)
     }
 
     private fun photo(id: String, date: String) = Photo(

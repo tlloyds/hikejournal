@@ -25,6 +25,7 @@ data class FieldCelebration(
     val badgeTitle: String? = null,
     val badgeProgress: String? = null,
     val actionLabel: String = "Continue",
+    val earnedBadgeId: String? = null,
 )
 
 private fun speciesIdentity(taxonId: Long?, scientificName: String, commonName: String): String =
@@ -149,6 +150,7 @@ fun buildConfirmedSpeciesCelebration(
                 CelebrationHighlight(group.replaceFirstChar(Char::titlecase), "life group"),
             ),
             badgeTitle = unlocked?.title,
+            earnedBadgeId = unlocked?.id,
             badgeProgress = when {
                 unlocked != null -> unlocked.requirement
                 next != null -> "$after / ${next.target.toInt()} · ${next.title}"
@@ -234,6 +236,7 @@ fun buildHikeMilestoneCelebration(
             CelebrationHighlight(String.format(Locale.US, "%.1f", miles), "lifetime miles"),
         ),
         badgeTitle = hikeBadge.definition.title,
+        earnedBadgeId = hikeBadge.definition.id,
         badgeProgress = hikeBadge.definition.requirement,
     )
 }

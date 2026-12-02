@@ -53,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -250,6 +251,7 @@ fun QuestSightingsMapScreen(
                     )
                     Text(
                         taxon.scientificName,
+                        fontStyle = FontStyle.Italic,
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color(0xFFD8E0D5),
                         maxLines = 1,

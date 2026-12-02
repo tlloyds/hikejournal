@@ -25,13 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,9 +49,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.hikejournal.app.data.FieldCelebration
+import com.hikejournal.app.data.TrailBadgeCatalog
+import com.hikejournal.app.ui.theme.Fern
 import com.hikejournal.app.ui.theme.Moss
 import com.hikejournal.app.ui.theme.Paper
-import com.hikejournal.app.ui.theme.Trail
 
 @Composable
 internal fun FieldCelebrationDialog(
@@ -112,13 +109,14 @@ internal fun FieldCelebrationDialog(
                             .padding(horizontal = 24.dp)
                             .padding(top = 18.dp, bottom = 6.dp),
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.AutoAwesome, null, tint = Trail, modifier = Modifier.size(20.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (celebration.imageUrls.isNotEmpty()) {
+                                BrandMark(Modifier.size(22.dp))
+                            }
                             Text(
                                 celebration.eyebrow,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = Color(0xFFF1BE79),
-                                modifier = Modifier.padding(start = 8.dp),
                             )
                         }
                         Text(
@@ -163,14 +161,13 @@ internal fun FieldCelebrationDialog(
                             Row(
                                 Modifier.fillMaxWidth().padding(top = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Icon(
-                                    Icons.Rounded.WorkspacePremium,
-                                    contentDescription = null,
-                                    tint = Color(0xFFF1BE79),
-                                    modifier = Modifier.size(34.dp),
-                                )
-                                Column(Modifier.padding(start = 12.dp)) {
+                                val medal = TrailBadgeCatalog.firstOrNull { it.id == celebration.earnedBadgeId }
+                                if (medal != null) {
+                                    MedalSeal(medal, Modifier.size(48.dp), active = true, symbolSize = 16.dp)
+                                }
+                                Column {
                                     Text(
                                         celebration.badgeTitle ?: "BADGE PROGRESS",
                                         style = MaterialTheme.typography.titleMedium,
@@ -196,7 +193,7 @@ internal fun FieldCelebrationDialog(
                         Button(
                             onClick = onDismiss,
                             modifier = Modifier.fillMaxWidth().height(54.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Trail, contentColor = Paper),
+                            colors = ButtonDefaults.buttonColors(containerColor = Fern, contentColor = Moss),
                         ) {
                             Text(celebration.actionLabel, style = MaterialTheme.typography.labelLarge)
                         }
@@ -210,7 +207,7 @@ internal fun FieldCelebrationDialog(
 
 @Composable
 private fun CelebrationImagePlane(urls: List<String>, modifier: Modifier = Modifier) {
-    Box(modifier.background(Color(0xFF234A39))) {
+    PatternedForestSurface(modifier) {
         if (urls.isNotEmpty()) {
             Row(Modifier.fillMaxSize()) {
                 urls.take(3).forEach { url ->
@@ -232,10 +229,8 @@ private fun CelebrationImagePlane(urls: List<String>, modifier: Modifier = Modif
                 )
             )
         } else {
-            PatternedForestSurface(Modifier.fillMaxSize()) {
-                BrandWordmark(Modifier.widthIn(max = 250.dp).fillMaxWidth().height(68.dp)
-                    .padding(horizontal = 24.dp).align(Alignment.Center))
-            }
+            BrandWordmark(Modifier.widthIn(max = 250.dp).fillMaxWidth().height(68.dp)
+                .padding(horizontal = 24.dp).align(Alignment.Center))
         }
     }
 }

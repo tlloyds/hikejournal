@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -1183,11 +1184,7 @@ private fun FieldPageHero(
     imageUrl: String = "",
     imageDescription: String = title,
 ) {
-    Box(
-        Modifier.fillMaxWidth().height(360.dp).background(
-            Brush.linearGradient(listOf(Color(0xFF465A32), Moss)),
-        ),
-    ) {
+    PatternedForestSurface(Modifier.fillMaxWidth().heightIn(min = 360.dp)) {
         if (imageUrl.isNotBlank()) {
             AsyncImage(
                 model = ImageRequest.Builder(LocalContext.current)
@@ -1195,12 +1192,12 @@ private fun FieldPageHero(
                     .crossfade(220)
                     .build(),
                 contentDescription = imageDescription,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.matchParentSize(),
                 contentScale = ContentScale.Crop,
             )
         }
         Box(
-            Modifier.fillMaxSize().background(
+            Modifier.matchParentSize().background(
                 Brush.verticalGradient(
                     listOf(Color(0xA3131D17), Color(0x22131D17), Color(0xE6111A14)),
                 ),
@@ -1213,7 +1210,8 @@ private fun FieldPageHero(
         ) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Paper)
         }
-        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 20.dp, vertical = 24.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).statusBarsPadding()
+            .padding(start = 20.dp, end = 20.dp, top = 60.dp, bottom = 24.dp)) {
             BrandWordmark(Modifier.width(168.dp).height(54.dp))
             Text(
                 kicker,

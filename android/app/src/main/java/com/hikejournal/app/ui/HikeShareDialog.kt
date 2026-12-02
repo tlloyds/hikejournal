@@ -103,6 +103,7 @@ import com.hikejournal.app.data.Hike
 import com.hikejournal.app.data.Photo
 import com.hikejournal.app.data.RoutePoint
 import com.hikejournal.app.ui.theme.InkMuted
+import com.hikejournal.app.ui.theme.Fern
 import com.hikejournal.app.ui.theme.Moss
 import com.hikejournal.app.ui.theme.MossSoft
 import com.hikejournal.app.ui.theme.Paper
@@ -260,7 +261,7 @@ internal fun HikeShareDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("HIKEJOURNAL", style = MaterialTheme.typography.labelSmall, color = Color(0xFFF1BE79))
+                    BrandWordmark(Modifier.width(144.dp).height(34.dp))
                     Text("Share your outing", style = MaterialTheme.typography.headlineMedium, color = Paper)
                 }
                 IconButton(onClick = onDismiss, enabled = !preparing) {
@@ -504,7 +505,7 @@ internal fun HikeShareDialog(
                     Button(
                         onClick = ::beginShare,
                         enabled = !preparing && imageCount > 0,
-                        colors = ButtonDefaults.buttonColors(containerColor = Trail, contentColor = Paper),
+                        colors = ButtonDefaults.buttonColors(containerColor = Fern, contentColor = Moss),
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
                         if (preparing) {
@@ -664,7 +665,7 @@ internal fun MultiHikeShareDialog(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("HIKEJOURNAL", style = MaterialTheme.typography.labelSmall, color = Color(0xFFF1BE79))
+                    BrandWordmark(Modifier.width(144.dp).height(34.dp))
                     Text("Share your day", style = MaterialTheme.typography.headlineMedium, color = Paper)
                 }
                 IconButton(onClick = onDismiss, enabled = !preparing) {
@@ -900,7 +901,7 @@ internal fun MultiHikeShareDialog(
                     Button(
                         onClick = ::beginShare,
                         enabled = canShare,
-                        colors = ButtonDefaults.buttonColors(containerColor = Trail, contentColor = Paper),
+                        colors = ButtonDefaults.buttonColors(containerColor = Fern, contentColor = Moss),
                         modifier = Modifier.fillMaxWidth().height(52.dp),
                     ) {
                         if (preparing) {

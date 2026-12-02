@@ -44,6 +44,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -1215,6 +1216,7 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
     if (pendingUpload.isNotEmpty() && state.journal != null) {
         UploadSheet(
             photoCount = pendingUpload.size,
+            selectedMediaUris = pendingUpload,
             isEverydaySighting = state.journal!!.isStandalone,
             locationSummary = mediaLocationSummary,
             checkingLocations = checkingMediaLocations,
@@ -2800,7 +2802,7 @@ private fun JournalHero(
                 }
             }
         }
-        BrandWordmark(Modifier.width(160.dp).height(52.dp).align(Alignment.BottomStart).padding(20.dp))
+        BrandWordmark(Modifier.align(Alignment.BottomStart).padding(20.dp).width(160.dp).height(52.dp))
     }
 }
 
@@ -3288,8 +3290,73 @@ private fun formatLocationSuggestionDistance(distanceMeters: Double): String {
 }
 
 @Composable
+private fun UploadMediaPreview(selectedMediaUris: List<Uri>) {
+    val context = LocalContext.current
+    val imageLoader = remember(context) {
+        ImageLoader.Builder(context)
+            .components { add(VideoFrameDecoder.Factory()) }
+            .build()
+    }
+    DisposableEffect(imageLoader) {
+        onDispose { imageLoader.shutdown() }
+    }
+    val previews = remember(selectedMediaUris, context) {
+        selectedMediaUris.take(5).map { uri ->
+            uri to runCatching { context.contentResolver.getType(uri) }
+                .getOrNull()
+                .orEmpty()
+                .startsWith("video/", ignoreCase = true)
+        }
+    }
+    if (previews.isEmpty()) return
+
+    Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
+        Text("PREVIEW", style = MaterialTheme.typography.labelSmall, color = TrailText)
+        Row(
+            Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            previews.forEach { (uri, isVideo) ->
+                Box(
+                    Modifier
+                        .size(width = 86.dp, height = 68.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Moss),
+                ) {
+                    val request = ImageRequest.Builder(context)
+                        .data(uri)
+                        .apply { if (isVideo) videoFrameMillis(750) }
+                        .crossfade(true)
+                        .build()
+                    AsyncImage(
+                        model = request,
+                        imageLoader = imageLoader,
+                        contentDescription = if (isVideo) "Selected video preview" else "Selected photo preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (isVideo) {
+                        Icon(
+                            Icons.Rounded.PlayCircle,
+                            contentDescription = "Video preview",
+                            tint = Paper,
+                            modifier = Modifier.align(Alignment.Center).size(28.dp),
+                        )
+                    }
+                }
+            }
+            if (selectedMediaUris.size > previews.size) {
+                Text("+${selectedMediaUris.size - previews.size} more", color = InkMuted, style = MaterialTheme.typography.labelMedium)
+            }
+        }
+    }
+}
+
+@Composable
 private fun UploadSheet(
     photoCount: Int,
+    selectedMediaUris: List<Uri>,
     isEverydaySighting: Boolean,
     locationSummary: MediaLocationSummary?,
     checkingLocations: Boolean,
@@ -3325,6 +3392,7 @@ private fun UploadSheet(
                 color = InkMuted,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            UploadMediaPreview(selectedMediaUris)
             Row(
                 Modifier.fillMaxWidth().padding(top = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,

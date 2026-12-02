@@ -459,7 +459,7 @@ internal fun PhotoFoodUseReferences(photo: Photo, show: Boolean) {
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (tag.commonName.isNotBlank() && tag.commonName != tag.scientificName) {
-                        Text(tag.scientificName, style = MaterialTheme.typography.bodyMedium, color = InkMuted)
+                        Text(tag.scientificName, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = InkMuted)
                     }
                     EdibilitySection(reference, Modifier.padding(top = 12.dp))
                 }

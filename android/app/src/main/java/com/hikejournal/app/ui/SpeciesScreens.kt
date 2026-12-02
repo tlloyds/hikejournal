@@ -77,6 +77,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -149,7 +150,6 @@ import com.hikejournal.app.ui.theme.Paper
 import com.hikejournal.app.ui.theme.Parchment
 import com.hikejournal.app.ui.theme.Trail
 import com.hikejournal.app.ui.theme.TrailText
-import com.hikejournal.app.ui.theme.FernText
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -479,6 +479,7 @@ fun SpeciesIndexScreen(
                     },
                     modifier = Modifier.weight(1f),
                     placeholder = { Text("Search name or description") },
+                    colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = Moss),
                     singleLine = true,
                     shape = RoundedCornerShape(4.dp),
                 )
@@ -1853,7 +1854,7 @@ private fun SpeciesIndexRow(
                 )
             }
             Column(Modifier.weight(1f).padding(start = 15.dp)) {
-                Text(record.commonName, style = MaterialTheme.typography.titleMedium, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(record.commonName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (record.scientificName.isNotBlank()) {
                     Text(
                         record.scientificName,
@@ -1881,7 +1882,7 @@ private fun SpeciesIndexRow(
                 Text(
                     record.encounterCount.toString().padStart(2, '0'),
                     style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp, fontWeight = FontWeight.Bold),
-                    color = FernText,
+                    color = Moss,
                 )
             } else {
                 Checkbox(
