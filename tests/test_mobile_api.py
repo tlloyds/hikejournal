@@ -3248,3 +3248,86 @@ def test_species_detail_keeps_legacy_scientific_name_keys(monkeypatch):
     assert [row["id"] for row in rows] == ["matches"]
     assert list(photos) == ["p1"]
     assert hikes == {}
+
+
+def test_species_edit_exposes_exact_saved_subspecies_and_keeps_field_guide_group(monkeypatch):
+    parent = {
+        "id": "observation-parent", "photo_id": "photo-parent", "hike_id": "hike-1",
+        "taxon_id": 27137, "species_taxon_id": 27137,
+        "common_name": "North American Racer", "scientific_name": "Coluber constrictor",
+        "rank": "species", "iconic_taxon_name": "Reptilia", "status": "confirmed",
+        "is_primary": True,
+    }
+    southern = {
+        **parent,
+        "id": "observation-southern", "photo_id": "photo-southern", "taxon_id": 27140,
+        "common_name": "Southern Black Racer", "scientific_name": "Coluber constrictor priapus",
+        "rank": "subspecies",
+    }
+    duplicate = {**southern, "id": "observation-duplicate", "photo_id": "photo-duplicate"}
+    observations = [southern, parent, duplicate]
+    photos = {
+        "photo-parent": {"id": "photo-parent", "hike_id": "hike-1", "taken_at": "2026-11-25"},
+        "photo-southern": {"id": "photo-southern", "hike_id": "hike-1", "taken_at": "2026-11-24"},
+        "photo-duplicate": {"id": "photo-duplicate", "hike_id": "hike-1", "taken_at": "2026-11-23"},
+    }
+    hikes = {"hike-1": {"id": "hike-1"}}
+    guide = _build_species_payloads(observations, photos, hikes)
+    assert len(guide) == 1
+    assert guide[0]["key"] == "taxon:27137"
+    assert guide[0]["taxon_id"] == 27137
+    assert guide[0]["encounter_count"] == 3
+    assert guide[0]["assignment_taxa"] == [
+        {
+            "taxon_id": 27140, "common_name": "Southern Black Racer",
+            "scientific_name": "Coluber constrictor priapus",
+            "rank": "subspecies", "iconic_taxon_name": "Reptilia",
+        }
+    ]
+
+    class Repository:
+        current = dict(parent)
+
+        def list_observations_for_photo_ids(self, photo_ids):
+            assert photo_ids == ["photo-parent"]
+            return [self.current]
+
+        def update_observation_details(self, observation_id, **kwargs):
+            assert observation_id == parent["id"]
+            assert kwargs["source"] == "known_species"
+            self.current.update(kwargs)
+            return self.current
+
+        def update_observation_taxon_resolution(self, observation_id, **kwargs):
+            assert observation_id == parent["id"]
+            self.current.update(kwargs)
+
+        def list_observations_by_ids(self, observation_ids):
+            assert observation_ids == [southern["id"]]
+            return [{"raw_response_json": {}}]
+
+        def update_observation_raw_payload(self, observation_id, _payload):
+            assert observation_id == parent["id"]
+
+        def update_photo_processing_status(self, photo_id, status):
+            assert (photo_id, status) == ("photo-parent", "ready")
+
+    repository = Repository()
+    service = SimpleNamespace(repository=repository)
+    monkeypatch.setattr(
+        "mobile_api._get_visible_photo", lambda photo_id: (service, photos[photo_id])
+    )
+    monkeypatch.setattr("mobile_api._visible_species_data", lambda _svc: (observations, photos, hikes))
+    monkeypatch.setattr("mobile_api._invalidate_species_data_cache", lambda: None)
+    option = guide[0]["assignment_taxa"][0]
+    result = assign_known_species_to_photo(
+        "photo-parent",
+        KnownSpeciesInput(
+            taxon_id=option["taxon_id"], common_name=option["common_name"],
+            scientific_name=option["scientific_name"],
+        ),
+    )
+    assert result["species"][0]["taxon_id"] == 27140
+    assert result["species"][0]["common_name"] == "Southern Black Racer"
+    assert repository.current["species_taxon_id"] == 27137
+    assert repository.current["rank"] == "subspecies"

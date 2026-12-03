@@ -2213,10 +2213,25 @@ def _build_species_payloads(
                 edibility_by_taxon = list({
                     profile["taxon_id"]: profile for profile in exact_profiles if profile
                 }.values())
+        # Field Guide counts stay grouped at species rank, but a manual ID
+        # assignment must retain the exact confirmed taxon on its source photo.
+        assignment_taxa: dict[int, dict[str, Any]] = {}
+        for item in ordered:
+            taxon_id = item.get("taxon_id")
+            if not isinstance(taxon_id, int) or taxon_id <= 0 or taxon_id == lead.get("taxon_id"):
+                continue
+            assignment_taxa.setdefault(taxon_id, {
+                "taxon_id": taxon_id,
+                "common_name": str(item.get("common_name") or item.get("scientific_name") or ""),
+                "scientific_name": str(item.get("scientific_name") or ""),
+                "rank": str(item.get("rank") or ""),
+                "iconic_taxon_name": str(item.get("iconic_taxon_name") or ""),
+            })
         payloads.append(
             {
                 "key": key,
                 "taxon_id": lead.get("taxon_id"),
+                **({"assignment_taxa": list(assignment_taxa.values())} if assignment_taxa else {}),
                 "common_name": str(lead.get("common_name") or lead.get("scientific_name") or "Unknown species"),
                 "scientific_name": str(lead.get("scientific_name") or ""),
                 "rank": str(lead.get("rank") or ""),

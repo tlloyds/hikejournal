@@ -266,6 +266,14 @@ data class EcologyStatus(
         }
 }
 
+data class SpeciesAssignmentTaxon(
+    val taxonId: Long,
+    val commonName: String,
+    val scientificName: String,
+    val rank: String,
+    val iconicTaxonName: String,
+)
+
 data class SpeciesRecord(
     val key: String,
     val taxonId: Long?,
@@ -291,6 +299,7 @@ data class SpeciesRecord(
     val edibilityReferenceEnabled: Boolean = false,
     val edibilityDatasetVersion: String? = null,
     val edibilityByTaxon: List<EdibilityReference> = emptyList(),
+    val assignmentTaxa: List<SpeciesAssignmentTaxon> = emptyList(),
 )
 
 data class PlaceVisit(
@@ -1242,6 +1251,7 @@ private fun parsePhoto(json: JSONObject): Photo {
 
 private fun parseSpecies(json: JSONObject): SpeciesRecord {
     val encountersJson = json.optJSONArray("encounters") ?: JSONArray()
+    val assignmentTaxa = json.optJSONArray("assignment_taxa")
     return SpeciesRecord(
         key = json.optString("key"),
         taxonId = json.optNullableLong("taxon_id"),
@@ -1287,6 +1297,16 @@ private fun parseSpecies(json: JSONObject): SpeciesRecord {
             )
         },
         seasonalHistory = parseSeasonalHistory(json.optJSONObject("seasonal_history")),
+        assignmentTaxa = (0 until (assignmentTaxa?.length() ?: 0)).mapNotNull { index ->
+            val item = assignmentTaxa?.optJSONObject(index) ?: return@mapNotNull null
+            val taxonId = item.optNullableLong("taxon_id")?.takeIf { it > 0 } ?: return@mapNotNull null
+            val commonName = item.optString("common_name")
+            val scientificName = item.optString("scientific_name")
+            if (commonName.isBlank() && scientificName.isBlank()) return@mapNotNull null
+            SpeciesAssignmentTaxon(
+                taxonId, commonName, scientificName, item.optString("rank"), item.optString("iconic_taxon_name"),
+            )
+        }.distinctBy { it.taxonId },
     )
 }
 

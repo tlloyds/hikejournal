@@ -1376,10 +1376,11 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
     }
 
     speciesAssignmentPhoto?.let { photo ->
+        LaunchedEffect(photo.id) { viewModel.loadSpecies(force = true) }
         KnownSpeciesAssignmentDialog(
             currentSpecies = photo.species.firstOrNull { it.isPrimary },
             species = state.species,
-            loading = state.isSpeciesLoading,
+            loading = state.isSpeciesLoading || state.isSpeciesRefreshing,
             assigning = state.speciesAssignmentId == photo.id,
             onDismiss = { speciesAssignmentPhoto = null },
             onRefresh = { viewModel.loadSpecies(force = true) },
@@ -4029,7 +4030,7 @@ private fun ZoomablePhotoImage(
 }
 
 @Composable
-private fun KnownSpeciesAssignmentDialog(
+internal fun KnownSpeciesAssignmentDialog(
     currentSpecies: SpeciesLabel?,
     species: List<SpeciesRecord>,
     loading: Boolean,
@@ -4043,7 +4044,9 @@ private fun KnownSpeciesAssignmentDialog(
     var selected by remember { mutableStateOf<SpeciesRecord?>(null) }
     var commonName by remember(currentSpecies) { mutableStateOf(currentSpecies?.commonName.orEmpty()) }
     var scientificName by remember(currentSpecies) { mutableStateOf(currentSpecies?.scientificName.orEmpty()) }
-    val filtered = filterKnownSpecies(species, query)
+    val filtered = remember(species, query) { filterKnownSpecies(species, query) }
+    val customChanged = commonName.trim() != currentSpecies?.commonName.orEmpty().trim() ||
+        scientificName.trim() != currentSpecies?.scientificName.orEmpty().trim()
     AlertDialog(
         onDismissRequest = { if (!assigning) onDismiss() },
         title = { Text(if (currentSpecies == null) "Add species ID" else "Edit species ID") },
@@ -4056,7 +4059,7 @@ private fun KnownSpeciesAssignmentDialog(
                 )
                 OutlinedTextField(
                     value = query,
-                    onValueChange = { query = it },
+                    onValueChange = { query = it; selected = null },
                     modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                     label = { Text("Common or scientific name") },
                     singleLine = true,
@@ -4082,7 +4085,7 @@ private fun KnownSpeciesAssignmentDialog(
                     singleLine = true,
                 )
                 when {
-                    loading && species.isEmpty() -> {
+                    loading && filtered.isEmpty() -> {
                         Row(
                             Modifier.fillMaxWidth().padding(vertical = 36.dp),
                             horizontalArrangement = Arrangement.Center,
@@ -4101,7 +4104,7 @@ private fun KnownSpeciesAssignmentDialog(
                                 if (species.isEmpty()) "No saved species are available yet." else "No species match that search.",
                                 color = InkMuted,
                             )
-                            if (species.isEmpty()) TextButton(onClick = onRefresh) { Text("Refresh Field Guide") }
+                            TextButton(onClick = onRefresh) { Text("Refresh Field Guide") }
                         }
                     }
                     else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 260.dp).padding(top = 8.dp)) {
@@ -4127,8 +4130,12 @@ private fun KnownSpeciesAssignmentDialog(
                                                 append(item.scientificName)
                                                 append(" · ")
                                             }
-                                            append(item.encounterCount)
-                                            append(if (item.encounterCount == 1) " prior record" else " prior records")
+                                            if (item.encounterCount > 0) {
+                                                append(item.encounterCount)
+                                                append(if (item.encounterCount == 1) " prior record" else " prior records")
+                                            } else {
+                                                append(item.rank.ifBlank { "Saved taxon" }.replaceFirstChar(Char::titlecase))
+                                            }
                                         },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = InkMuted,
@@ -4151,7 +4158,9 @@ private fun KnownSpeciesAssignmentDialog(
                 onClick = {
                     selected?.let(onAssign) ?: onAssignCustom(commonName.trim(), scientificName.trim())
                 },
-                enabled = !assigning && (selected != null || commonName.isNotBlank() || scientificName.isNotBlank()),
+                enabled = !assigning && (
+                    selected != null || (customChanged && (commonName.isNotBlank() || scientificName.isNotBlank()))
+                ),
             ) {
                 if (assigning) {
                     CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -4167,12 +4176,34 @@ private fun KnownSpeciesAssignmentDialog(
 }
 
 internal fun filterKnownSpecies(species: List<SpeciesRecord>, query: String): List<SpeciesRecord> {
-    val normalized = query.trim()
-    if (normalized.isEmpty()) return species
-    return species.filter { item ->
-        item.commonName.contains(normalized, ignoreCase = true) ||
-            item.scientificName.contains(normalized, ignoreCase = true)
+    val terms = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+    // Prefer the full Field Guide record if the exact ID already has one.
+    val leadTaxonIds = species.mapNotNull { it.taxonId }.toSet()
+    val alternates = species.asSequence().flatMap { group ->
+        group.assignmentTaxa.asSequence().filterNot { it.taxonId in leadTaxonIds }.map { taxon ->
+            group.copy(
+                key = "assignment-taxon:${taxon.taxonId}",
+                taxonId = taxon.taxonId,
+                commonName = taxon.commonName,
+                scientificName = taxon.scientificName,
+                rank = taxon.rank,
+                iconicTaxonName = taxon.iconicTaxonName,
+                wikipediaUrl = "",
+                wikipediaSummary = "",
+                encounterCount = 0,
+                latestSeen = null, // Do not claim a rediscovery from the parent group's history.
+                assignmentTaxa = emptyList(),
+            )
+        }
     }
+    return (species.asSequence() + alternates)
+        .distinctBy { it.taxonId?.let { id -> "taxon:$id" } ?: it.key }
+        .filter { item ->
+            terms.all { term ->
+                item.commonName.contains(term, ignoreCase = true) ||
+                    item.scientificName.contains(term, ignoreCase = true)
+            }
+        }.toList()
 }
 
 internal fun photoViewerVisible(selectedPhoto: Photo?, mapRequestOpen: Boolean): Boolean =
