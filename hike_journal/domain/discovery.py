@@ -61,6 +61,8 @@ INFRASPECIES_RANKS = {
     "subspecies",
     "variety",
     "form",
+    "subvariety",
+    "subform",
     "infrahybrid",
     "hybrid",
 }
@@ -303,6 +305,17 @@ def candidate_taxon_snapshot(
         if matches:
             matched = taxon
             break
+    if matched is None:
+        for suggestion in raw_payload.get("hikejournal_regional_suggestions") or []:
+            if not isinstance(suggestion, dict):
+                continue
+            try:
+                matches = int(suggestion.get("taxon_id")) == int(taxon_id)
+            except (TypeError, ValueError):
+                matches = False
+            if matches:
+                matched = suggestion
+                break
     if matched is None and isinstance(raw_payload.get("taxon_enrichment"), dict):
         matched = raw_payload["taxon_enrichment"]
     rank = str((matched or {}).get("rank") or "").strip().lower()
@@ -310,7 +323,10 @@ def candidate_taxon_snapshot(
     if rank == "species":
         species_taxon_id = int(taxon_id)
     elif rank in INFRASPECIES_RANKS:
-        species_taxon_id = species_ancestor_taxon_id(matched or {}, int(taxon_id))
+        try:
+            species_taxon_id = int((matched or {}).get("parent_taxon_id"))
+        except (TypeError, ValueError):
+            species_taxon_id = species_ancestor_taxon_id(matched or {}, int(taxon_id))
     elif not rank and len(re.findall(r"[A-Za-z][A-Za-z.-]+", scientific_name.strip())) == 2:
         species_taxon_id = int(taxon_id)
     return {

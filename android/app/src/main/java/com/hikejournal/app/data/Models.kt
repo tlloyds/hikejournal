@@ -604,6 +604,16 @@ data class ReviewCandidate(
     val confidence: Double?,
     val iconicTaxonName: String = "Other",
     val ecology: EcologyStatus = EcologyStatus(),
+    val regionalSuggestions: List<RegionalSpeciesSuggestion> = emptyList(),
+)
+
+data class RegionalSpeciesSuggestion(
+    val taxonId: Long,
+    val commonName: String,
+    val scientificName: String,
+    val rank: String,
+    val observationCount: Int,
+    val radiusKm: Int,
 )
 
 /**
@@ -714,6 +724,8 @@ data class SyncStatus(
     val coverSyncHikeIds: Set<String> = emptySet(),
     val pendingPhotoCount: Int = 0,
     val syncingPhotoCount: Int = 0,
+    val pendingReviewDecisionCount: Int = 0,
+    val reviewDecisionAttentionCount: Int = 0,
 )
 
 data class SyncAttention(
@@ -1018,6 +1030,19 @@ private fun parseReviewItem(json: JSONObject): ReviewItem {
                 confidence = candidate.optNullableDouble("confidence"),
                 iconicTaxonName = candidate.optString("iconic_taxon_name", "Other"),
                 ecology = parseEcology(candidate.optJSONObject("ecology")),
+                regionalSuggestions = candidate.optJSONArray("regional_suggestions")?.let { suggestions ->
+                    List(suggestions.length()) { suggestionIndex ->
+                        val suggestion = suggestions.getJSONObject(suggestionIndex)
+                        RegionalSpeciesSuggestion(
+                            taxonId = suggestion.optLong("taxon_id"),
+                            commonName = suggestion.optString("common_name", "Unknown species"),
+                            scientificName = suggestion.optString("scientific_name"),
+                            rank = suggestion.optString("rank", "subspecies"),
+                            observationCount = suggestion.optInt("observation_count"),
+                            radiusKm = suggestion.optInt("radius_km"),
+                        )
+                    }
+                }.orEmpty(),
             )
         },
     )

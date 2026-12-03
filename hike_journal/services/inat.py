@@ -5,12 +5,13 @@ import base64
 import json
 import re
 import time
+from threading import Lock
 from typing import Any
 from urllib.parse import urlencode
 
 import requests
 
-from hike_journal.domain.discovery import plain_text
+from hike_journal.domain.discovery import INFRASPECIES_RANKS, plain_text
 from hike_journal.services.ecology import build_ecology_snapshot, ecology_display_label
 from hike_journal.services.usda_plants import USDAPlantsClient, USDAPlantRequestError
 from hike_journal.config import (
@@ -48,6 +49,15 @@ class InatRateLimitError(InatRequestError):
         self.retry_after = retry_after
 
 
+INFRASPECIFIC_RANKS = frozenset(
+    {"subspecies", "variety", "form", "subvariety", "subform", "infrahybrid", "hybrid"}
+)
+REGIONAL_EVIDENCE_RADIUS_KM = 50
+REGIONAL_EVIDENCE_CACHE_TTL_SECONDS = 6 * 60 * 60
+_regional_evidence_cache: dict[tuple[float, float], tuple[float, dict[int, dict[str, Any]]]] = {}
+_regional_evidence_cache_lock = Lock()
+
+
 class InatClient:
     def __init__(
         self,
@@ -64,6 +74,7 @@ class InatClient:
         self.request_interval_seconds = 0.75
         self.cv_request_interval_seconds = max(self.request_interval_seconds, settings.inat_cv_request_interval_seconds)
         self._last_request_at = 0.0
+        self._regional_evidence_cache = _regional_evidence_cache
         self.user_agent = "HikeJournal/1.0 (personal field journal; contact: addlloyd@gmail.com)"
         self.plant_status_client = plant_status_client or USDAPlantsClient()
         self.reference_timeout = reference_timeout
@@ -140,7 +151,179 @@ class InatClient:
         candidates = parse_candidates(payload, limit=limit)
         if not candidates:
             raise InatRequestError("iNaturalist returned no usable species suggestions.")
+        try:
+            regional_suggestions = self._regional_infraspecific_suggestions(
+                candidates,
+                lat=lat,
+                lng=lng,
+            )
+        except (InatRateLimitError, InatRequestError, ValueError, TypeError, AttributeError):
+            # Regional evidence is useful but optional. Keep the original CV
+            # recommendations available when the supplementary lookup fails.
+            regional_suggestions = []
+        if regional_suggestions:
+            payload["hikejournal_regional_suggestions"] = regional_suggestions
+            for candidate in candidates:
+                candidate.raw_payload = payload
         return candidates, payload
+
+    def _regional_infraspecific_suggestions(
+        self,
+        candidates: list[SpeciesCandidate],
+        *,
+        lat: float | None,
+        lng: float | None,
+    ) -> list[dict[str, Any]]:
+        parent_ids = {
+            candidate.taxon_id
+            for candidate in candidates
+            if candidate.taxon_id is not None
+            and (candidate.rank or "").casefold() == "species"
+        }
+        if not parent_ids or lat is None or lng is None:
+            return []
+        try:
+            latitude = float(lat)
+            longitude = float(lng)
+        except (TypeError, ValueError):
+            return []
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            return []
+
+        region = self._regional_taxa_near(latitude, longitude)
+        results: list[dict[str, Any]] = []
+        for parent_id in sorted(parent_ids):
+            matching = [
+                taxon
+                for taxon in region.values()
+                if parent_id in taxon["ancestor_ids"]
+            ]
+            matching.sort(
+                key=lambda taxon: (
+                    -int(taxon["observation_count"]),
+                    -int(taxon.get("observations_count") or 0),
+                    str(taxon["scientific_name"]).casefold(),
+                )
+            )
+            results.extend(
+                {
+                    "parent_taxon_id": parent_id,
+                    "taxon_id": taxon["taxon_id"],
+                    "common_name": taxon["common_name"],
+                    "scientific_name": taxon["scientific_name"],
+                    "rank": taxon["rank"],
+                    "iconic_taxon_name": taxon["iconic_taxon_name"],
+                    "observation_count": taxon["observation_count"],
+                    "radius_km": REGIONAL_EVIDENCE_RADIUS_KM,
+                }
+                for taxon in matching[:3]
+            )
+        return results
+
+    def _regional_taxa_near(self, latitude: float, longitude: float) -> dict[int, dict[str, Any]]:
+        # Coarsen the coordinates before looking up public occurrence evidence;
+        # cache by the same coarse cell so a batch from one outing reuses it.
+        region_key = (round(latitude, 1), round(longitude, 1))
+        now = time.monotonic()
+        with _regional_evidence_cache_lock:
+            cached = self._regional_evidence_cache.get(region_key)
+            if cached and cached[0] > now:
+                return cached[1]
+
+        observations_response = self._request(
+            "get",
+            f"{self.base_url}/observations",
+            headers=self._headers(auth=False),
+            params={
+                "lat": region_key[0],
+                "lng": region_key[1],
+                "radius": REGIONAL_EVIDENCE_RADIUS_KM,
+                "rank": ",".join(sorted(INFRASPECIFIC_RANKS)),
+                "quality_grade": "research",
+                "per_page": 200,
+                "order_by": "observed_on",
+                "order": "desc",
+            },
+            timeout=3,
+            transport_retries=0,
+            retry_rate_limit=False,
+        )
+        if observations_response.status_code >= 400:
+            raise InatRequestError(
+                f"iNaturalist regional observation lookup returned {observations_response.status_code}"
+            )
+        observation_counts: dict[int, int] = {}
+        for observation in observations_response.json().get("results") or []:
+            if not isinstance(observation, dict):
+                continue
+            taxon = observation.get("taxon")
+            if not isinstance(taxon, dict):
+                continue
+            taxon_id = _coerce_int(taxon.get("id"))
+            rank = str(taxon.get("rank") or "").casefold()
+            if taxon_id is None or rank not in INFRASPECIFIC_RANKS:
+                continue
+            observation_key = _coerce_int(observation.get("id"))
+            observation_counts.setdefault(taxon_id, 0)
+            # The API can return multiple IDs for one observation in some
+            # exports; counting each taxon at most once keeps this evidence
+            # conservative.
+            if observation_key is not None:
+                observation_counts[taxon_id] += 1
+
+        taxa_by_id: dict[int, dict[str, Any]] = {}
+        if observation_counts:
+            taxon_ids = ",".join(str(taxon_id) for taxon_id in sorted(observation_counts))
+            taxa_response = self._request(
+                "get",
+                f"{self.base_url}/taxa",
+                headers=self._headers(auth=False),
+                params={
+                    "taxon_id": taxon_ids,
+                    "is_active": "true",
+                    "per_page": len(observation_counts),
+                },
+                timeout=3,
+                transport_retries=0,
+                retry_rate_limit=False,
+            )
+            if taxa_response.status_code >= 400:
+                raise InatRequestError(
+                    f"iNaturalist active taxon lookup returned {taxa_response.status_code}"
+                )
+            for taxon in taxa_response.json().get("results") or []:
+                if not isinstance(taxon, dict) or taxon.get("is_active") is not True:
+                    continue
+                taxon_id = _coerce_int(taxon.get("id"))
+                rank = str(taxon.get("rank") or "").casefold()
+                if taxon_id is None or rank not in INFRASPECIFIC_RANKS:
+                    continue
+                ancestor_ids = _taxon_ancestor_ids(taxon)
+                taxa_by_id[taxon_id] = {
+                    "taxon_id": taxon_id,
+                    "common_name": str(
+                        taxon.get("preferred_common_name")
+                        or taxon.get("english_common_name")
+                        or taxon.get("name")
+                        or "Unknown taxon"
+                    ),
+                    "scientific_name": str(taxon.get("name") or "Unknown taxon"),
+                    "rank": rank,
+                    "iconic_taxon_name": str(taxon.get("iconic_taxon_name") or "Other"),
+                    "ancestor_ids": ancestor_ids,
+                    "observation_count": observation_counts.get(taxon_id, 0),
+                    "observations_count": _coerce_int(taxon.get("observations_count")) or 0,
+                }
+
+        with _regional_evidence_cache_lock:
+            if len(self._regional_evidence_cache) >= 256:
+                oldest_key = min(self._regional_evidence_cache, key=lambda key: self._regional_evidence_cache[key][0])
+                self._regional_evidence_cache.pop(oldest_key, None)
+            self._regional_evidence_cache[region_key] = (
+                time.monotonic() + REGIONAL_EVIDENCE_CACHE_TTL_SECONDS,
+                taxa_by_id,
+            )
+        return taxa_by_id
 
     def identify_species(
         self,
@@ -783,13 +966,14 @@ def parse_candidates(payload: dict[str, Any], *, limit: int | None = None) -> li
             confidence=confidence,
             taxon_id=_coerce_int(taxon.get("id")),
             raw_payload=payload,
+            rank=_coerce_text(taxon.get("rank")),
         )
         if candidate.taxon_id in seen_taxon_ids:
             continue
         seen_taxon_ids.add(candidate.taxon_id)
         candidates.append(candidate)
 
-    candidates.sort(key=lambda candidate: candidate.confidence, reverse=True)
+    candidates.sort(key=lambda candidate: candidate.confidence or 0.0, reverse=True)
     if limit is not None:
         return candidates[:limit]
     return candidates
@@ -882,6 +1066,31 @@ def _coerce_int(value: Any) -> int | None:
         return None
 
 
+def _taxon_ancestor_ids(taxon: dict[str, Any]) -> set[int]:
+    values: list[Any] = []
+    for key in ("ancestor_ids", "parent_id"):
+        raw = taxon.get(key)
+        if isinstance(raw, (list, tuple)):
+            values.extend(raw)
+        elif raw is not None:
+            values.append(raw)
+    ancestry = taxon.get("ancestry")
+    if isinstance(ancestry, str):
+        values.extend(ancestry.split("/"))
+    ancestors = taxon.get("ancestors")
+    if isinstance(ancestors, list):
+        values.extend(
+            ancestor.get("id")
+            for ancestor in ancestors
+            if isinstance(ancestor, dict)
+        )
+    return {
+        ancestor_id
+        for value in values
+        if (ancestor_id := _coerce_int(value)) is not None
+    }
+
+
 def extract_taxon_enrichment(
     taxon: dict[str, Any],
     *,
@@ -914,7 +1123,7 @@ def extract_taxon_enrichment(
     species_taxon_id = taxon_id if rank == "species" else None
     if (
         taxon_id is not None
-        and rank in {"subspecies", "variety", "form", "infrahybrid", "hybrid"}
+        and rank in INFRASPECIES_RANKS
     ):
         species_taxon_id = species_ancestor_taxon_id(taxon, taxon_id)
     enrichment = {

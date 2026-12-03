@@ -41,6 +41,7 @@ import com.hikejournal.app.data.PublishOptions
 import com.hikejournal.app.data.PublishQueue
 import com.hikejournal.app.data.ReviewCandidate
 import com.hikejournal.app.data.ReviewItem
+import com.hikejournal.app.data.ReviewQueueMutationFence
 import com.hikejournal.app.data.ReviewBatchStatus
 import com.hikejournal.app.data.RiverGauge
 import com.hikejournal.app.data.RecordedRouteUpload
@@ -59,6 +60,7 @@ import com.hikejournal.app.data.buildHikeMilestoneCelebration
 import com.hikejournal.app.data.buildKnownSpeciesRediscoveryCelebration
 import com.hikejournal.app.data.buildReviewBatchCelebration
 import com.hikejournal.app.data.speciesTypeCounts
+import com.hikejournal.app.data.reviewQueueAfterDecision
 import com.hikejournal.app.data.withoutHikes
 import com.hikejournal.app.data.toDiscoveryTaxon
 import com.hikejournal.app.data.suggestHikeLocation
@@ -237,6 +239,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var lastMapViewport: MapViewportRequest? = null
     private var loadedTrackingMarksForHikeId: String? = null
     private var reviewQueueRequested = false
+    private val reviewQueueMutationFence = ReviewQueueMutationFence()
     private var fieldBriefingLocationId: String? = null
 
     val serverUrl: String get() = repository.serverUrl
@@ -1658,10 +1661,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun loadReviewQueue(force: Boolean = false) {
         reviewQueueRequested = true
         if (_state.value.reviewQueue.isNotEmpty() && !force) return
+        val requestGeneration = reviewQueueMutationFence.beginRefresh()
         viewModelScope.launch {
             _state.update { it.copy(isReviewLoading = true, error = null) }
             runCatching { repository.loadReviewQueue() }
                 .onSuccess { result ->
+                    if (!reviewQueueMutationFence.canApplyRefresh(requestGeneration)) return@onSuccess
                     _state.update {
                         it.copy(
                             reviewQueue = result.value,
@@ -1671,6 +1676,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 .onFailure { error ->
+                    if (!reviewQueueMutationFence.canApplyRefresh(requestGeneration)) return@onFailure
                     if (!handleAuthenticationFailure(error)) {
                         _state.update {
                             it.copy(
@@ -1687,66 +1693,78 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun decideReview(item: ReviewItem, action: String, candidate: ReviewCandidate?) {
+        if (_state.value.reviewQueue.none { it.id == item.id }) return
+        if (!reviewQueueMutationFence.beginDecision(item.id)) return
         viewModelScope.launch {
-            _state.update { it.copy(decidingReviewId = item.id, error = null) }
-            val speciesBaseline = if (action == "confirm" && candidate != null) {
-                _state.value.species.takeIf(List<SpeciesRecord>::isNotEmpty)
-                    ?: runCatching { repository.loadSpecies().value }.getOrNull()
-            } else {
-                null
-            }
-            runCatching {
-                repository.decideReview(item, action, candidate)
-                repository.loadReviewQueue()
-            }.onSuccess { result ->
-                updatePhotoState(item.id) { photo ->
-                    when (action) {
-                        "confirm" -> photo.copy(
-                            processingStatus = "ready",
-                            syncState = if (photo.syncState == "synced") "queued" else photo.syncState,
-                            species = candidate?.let {
-                                listOf(
-                                    SpeciesLabel(
-                                        commonName = it.commonName,
-                                        scientificName = it.scientificName,
-                                        status = "confirmed",
-                                        isPrimary = true,
-                                    ),
-                                )
-                            } ?: photo.species,
-                        )
-                        "reject" -> photo.copy(processingStatus = "in_review")
-                        else -> photo
-                    }
-                }
-                _state.update { state ->
-                    val celebration = speciesBaseline?.let { existingSpecies ->
-                        candidate?.let { confirmed ->
-                            buildConfirmedSpeciesCelebration(
-                                candidate = confirmed,
-                                photo = item.photo,
-                                observedOn = item.photo.takenAt ?: item.hikeDate,
-                                existingSpecies = existingSpecies,
+            try {
+                _state.update { it.copy(decidingReviewId = item.id, error = null) }
+                val speciesBaseline = _state.value.species.takeIf(List<SpeciesRecord>::isNotEmpty)
+                runCatching {
+                    repository.decideReview(item, action, candidate)
+                }.onSuccess {
+                    updatePhotoState(item.id) { photo ->
+                        val queuedSyncState = if (photo.syncState == "synced") "queued" else photo.syncState
+                        when (action) {
+                            "confirm" -> photo.copy(
+                                processingStatus = "ready",
+                                syncState = queuedSyncState,
+                                species = candidate?.let {
+                                    listOf(
+                                        SpeciesLabel(
+                                            commonName = it.commonName,
+                                            scientificName = it.scientificName,
+                                            status = "confirmed",
+                                            isPrimary = true,
+                                        ),
+                                    )
+                                } ?: photo.species,
                             )
+                            // Reject clears this suggestion on the server and leaves the
+                            // photo in review so it can receive a new recommendation later.
+                            "reject" -> photo.copy(
+                                processingStatus = "in_review",
+                                syncState = queuedSyncState,
+                            )
+                            else -> photo
                         }
                     }
-                    state.copy(
-                        reviewQueue = result.value,
-                        decidingReviewId = null,
-                        resolvingSpeciesInfoPhotoId = item.id.takeIf { action == "confirm" },
-                        isReviewOffline = result.fromCache,
-                        species = emptyList(),
-                        sightings = emptyList(),
-                        badgesHydrated = false,
-                        celebration = celebration ?: state.celebration,
-                    )
+                    _state.update { state ->
+                        val celebration = if (action == "confirm") {
+                            speciesBaseline?.let { existingSpecies ->
+                                candidate?.let { confirmed ->
+                                    buildConfirmedSpeciesCelebration(
+                                        candidate = confirmed,
+                                        photo = item.photo,
+                                        observedOn = item.photo.takenAt ?: item.hikeDate,
+                                        existingSpecies = existingSpecies,
+                                    )
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                        state.copy(
+                            reviewQueue = reviewQueueAfterDecision(state.reviewQueue, item.id),
+                            decidingReviewId = null,
+                            isReviewLoading = false,
+                            resolvingSpeciesInfoPhotoId = item.id.takeIf { action == "confirm" },
+                            species = emptyList(),
+                            sightings = emptyList(),
+                            badgesHydrated = false,
+                            celebration = celebration ?: state.celebration,
+                        )
+                    }
+                }.onFailure { error ->
+                    if (!handleAuthenticationFailure(error)) {
+                        _state.update {
+                            it.copy(decidingReviewId = null, isReviewLoading = false, error = error.userMessage())
+                        }
+                    } else {
+                        _state.update { it.copy(decidingReviewId = null, isReviewLoading = false) }
+                    }
                 }
-            }.onFailure { error ->
-                if (!handleAuthenticationFailure(error)) {
-                    _state.update { it.copy(decidingReviewId = null, error = error.userMessage()) }
-                } else {
-                    _state.update { it.copy(decidingReviewId = null) }
-                }
+            } finally {
+                reviewQueueMutationFence.finishDecision(item.id)
             }
         }
     }

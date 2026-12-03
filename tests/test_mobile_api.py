@@ -1308,6 +1308,64 @@ def test_review_candidates_put_current_suggestion_first_and_deduplicate():
     assert candidates[0]["confidence"] == 0.87
 
 
+def test_review_candidates_show_regional_subspecies_separately_from_cv_confidence():
+    candidates = _review_candidates(
+        {
+            "taxon_id": 27137,
+            "common_name": "North American Racer",
+            "scientific_name": "Coluber constrictor",
+            "confidence": 0.91,
+            "raw_response_json": {
+                "results": [
+                    {
+                        "score": 0.91,
+                        "taxon": {
+                            "id": 27137,
+                            "name": "Coluber constrictor",
+                            "preferred_common_name": "North American Racer",
+                            "rank": "species",
+                        },
+                    }
+                ],
+                "hikejournal_regional_suggestions": [
+                    {
+                        "parent_taxon_id": 27137,
+                        "taxon_id": 27140,
+                        "common_name": "Southern Black Racer",
+                        "scientific_name": "Coluber constrictor ssp. priapus",
+                        "rank": "subspecies",
+                        "iconic_taxon_name": "Reptilia",
+                        "observation_count": 8,
+                        "radius_km": 50,
+                    },
+                    {
+                        "parent_taxon_id": 999,
+                        "taxon_id": 9,
+                        "common_name": "Unrelated species",
+                        "scientific_name": "Other species",
+                        "rank": "subspecies",
+                        "observation_count": 20,
+                        "radius_km": 50,
+                    },
+                ],
+            },
+        }
+    )
+
+    assert candidates[0]["confidence"] == 0.91
+    assert candidates[0]["regional_suggestions"] == [
+        {
+            "taxon_id": 27140,
+            "common_name": "Southern Black Racer",
+            "scientific_name": "Coluber constrictor ssp. priapus",
+            "rank": "subspecies",
+            "iconic_taxon_name": "Reptilia",
+            "observation_count": 8,
+            "radius_km": 50,
+        }
+    ]
+
+
 def test_review_candidates_keep_manual_suggestion_without_alternates():
     candidates = _review_candidates(
         {

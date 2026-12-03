@@ -393,6 +393,12 @@ class FieldOperationQueue(private val context: Context) {
             syncingPhotoCount = operations.count {
                 it.kind == OperationKind.UploadPhoto && it.state == "syncing"
             },
+            pendingReviewDecisionCount = operations.count {
+                it.kind == OperationKind.ReviewDecision && it.state in setOf("queued", "syncing")
+            },
+            reviewDecisionAttentionCount = operations.count {
+                it.kind == OperationKind.ReviewDecision && it.state == "needs_attention"
+            },
         )
     }.distinctUntilChanged()
 
@@ -924,7 +930,12 @@ class FieldOperationQueue(private val context: Context) {
         )
     }
 
-    suspend fun queueReview(item: ReviewItem, action: String, candidate: ReviewCandidate?) {
+    suspend fun queueReview(
+        item: ReviewItem,
+        action: String,
+        candidate: ReviewCandidate?,
+        scheduleSync: Boolean = true,
+    ) {
         FoodUsePreferences(context).invalidatePhotoIdentity(item.photo.id)
         coalesce(OperationKind.ReviewDecision, item.id)
         val payload = JSONObject()
@@ -940,7 +951,7 @@ class FieldOperationQueue(private val context: Context) {
                     .put("confidence", normalizedReviewConfidence(it.confidence) ?: JSONObject.NULL),
             )
         }
-        enqueue(OperationKind.ReviewDecision, item.id, item.hikeId, payload)
+        enqueue(OperationKind.ReviewDecision, item.id, item.hikeId, payload, scheduleSync = scheduleSync)
     }
 
     suspend fun queueQuestFocus(questId: String, focusTaxonIds: List<Long>) {
@@ -953,14 +964,14 @@ class FieldOperationQueue(private val context: Context) {
         )
     }
 
-    suspend fun retryAttention() {
+    suspend fun retryAttention(scheduleSync: Boolean = true) {
         dao.retryAttention(System.currentTimeMillis())
-        SyncScheduler.schedule(context)
+        if (scheduleSync) SyncScheduler.schedule(context)
     }
 
-    suspend fun retryAuthenticationAttention() {
+    suspend fun retryAuthenticationAttention(scheduleSync: Boolean = true) {
         dao.retryAuthenticationAttention(System.currentTimeMillis())
-        SyncScheduler.schedule(context)
+        if (scheduleSync) SyncScheduler.schedule(context)
     }
 
     suspend fun discardAttention() = fieldSyncMutex.withLock {

@@ -964,6 +964,9 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                         viewModel.clearBatchProgress()
                     },
                     onNavigateBack = { destination = TopDestination.Archive },
+                    pendingReviewDecisionCount = state.syncStatus.pendingReviewDecisionCount,
+                    reviewDecisionAttentionCount = state.syncStatus.reviewDecisionAttentionCount,
+                    onRetryReviewDecisionSync = viewModel::retrySyncAttention,
                 )
                 destination == TopDestination.Publish -> PublishingScreen(
                     queue = state.publishQueue,

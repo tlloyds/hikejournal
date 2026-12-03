@@ -129,6 +129,30 @@ def test_candidate_snapshot_credits_subspecies_to_parent_species() -> None:
     }
 
 
+def test_candidate_snapshot_uses_regional_suggestion_parent_species() -> None:
+    snapshot = candidate_taxon_snapshot(
+        taxon_id=27140,
+        scientific_name="Coluber constrictor ssp. priapus",
+        raw_payload={
+            "results": [{"taxon": {"id": 27137, "rank": "species"}}],
+            "hikejournal_regional_suggestions": [
+                {
+                    "parent_taxon_id": 27137,
+                    "taxon_id": 27140,
+                    "rank": "subspecies",
+                    "iconic_taxon_name": "Reptilia",
+                }
+            ],
+        },
+    )
+
+    assert snapshot == {
+        "rank": "subspecies",
+        "iconic_taxon_name": "Reptilia",
+        "species_taxon_id": 27137,
+    }
+
+
 def test_candidate_snapshot_ignores_self_at_end_of_v2_ancestor_ids() -> None:
     snapshot = candidate_taxon_snapshot(
         taxon_id=559678,

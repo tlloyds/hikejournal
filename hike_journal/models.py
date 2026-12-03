@@ -21,9 +21,10 @@ class HikeDraft:
 class SpeciesCandidate:
     common_name: str
     scientific_name: str
-    confidence: float
+    confidence: float | None
     taxon_id: int | None
     raw_payload: dict[str, Any]
+    rank: str | None = None
 
 
 @dataclass(slots=True)

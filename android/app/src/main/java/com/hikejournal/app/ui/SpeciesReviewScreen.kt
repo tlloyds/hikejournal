@@ -74,6 +74,7 @@ import coil.compose.AsyncImage
 import com.hikejournal.app.data.ReviewCandidate
 import com.hikejournal.app.data.ReviewItem
 import com.hikejournal.app.data.ReviewBatchStatus
+import com.hikejournal.app.data.RegionalSpeciesSuggestion
 import com.hikejournal.app.data.ReviewPhotoGroup
 import com.hikejournal.app.data.buildReviewPhotoGroups
 import com.hikejournal.app.data.reviewConfidenceLabel
@@ -105,6 +106,9 @@ fun SpeciesReviewScreen(
     onSubmitBatch: (List<List<String>>) -> Unit,
     onBatchFinished: () -> Unit,
     onNavigateBack: () -> Unit,
+    pendingReviewDecisionCount: Int = 0,
+    reviewDecisionAttentionCount: Int = 0,
+    onRetryReviewDecisionSync: () -> Unit = {},
 ) {
     var index by remember { mutableIntStateOf(0) }
     var horizontalDragDistance by remember { mutableFloatStateOf(0f) }
@@ -147,19 +151,33 @@ fun SpeciesReviewScreen(
             unsyncedWaitingItems.isNotEmpty() -> " · syncing ${unsyncedWaitingItems.size}"
             else -> ""
         }
+        val decisionSyncSuffix = when {
+            reviewDecisionAttentionCount > 0 -> " · $reviewDecisionAttentionCount decisions need attention"
+            pendingReviewDecisionCount > 0 && offline -> " · $pendingReviewDecisionCount decisions saved on this device"
+            pendingReviewDecisionCount > 0 -> " · syncing $pendingReviewDecisionCount decisions"
+            else -> ""
+        }
         BrandScreenHeader(
             title = "Species Review",
-            detail = "$pendingCount to decide · $waitingCount need ID$syncSuffix",
+            detail = "$pendingCount to decide · $waitingCount need ID$syncSuffix$decisionSyncSuffix",
             actions = {
-                IconButton(onClick = onRefresh, enabled = !loading && decidingId == null) {
-                    if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Paper, strokeWidth = 2.dp)
-                    else Icon(Icons.Rounded.Refresh, "Refresh review queue", tint = Paper)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (reviewDecisionAttentionCount > 0) {
+                        TextButton(
+                            onClick = onRetryReviewDecisionSync,
+                            enabled = decidingId == null,
+                        ) { Text("Retry sync", color = Paper) }
+                    }
+                    IconButton(onClick = onRefresh, enabled = !loading && decidingId == null) {
+                        if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Paper, strokeWidth = 2.dp)
+                        else Icon(Icons.Rounded.Refresh, "Refresh review queue", tint = Paper)
+                    }
                 }
             },
         )
         if (offline) {
             Text(
-                "OFFLINE COPY · DECISIONS PAUSE UNTIL CONNECTED",
+                "OFFLINE COPY · DECISIONS SAVE ON THIS DEVICE AND SYNC WHEN CONNECTED",
                 style = MaterialTheme.typography.labelMedium,
                 color = Paper,
                 modifier = Modifier.fillMaxWidth().background(TrailBadge).padding(horizontal = 20.dp, vertical = 8.dp),
@@ -231,7 +249,7 @@ fun SpeciesReviewScreen(
                         onBatchId = { if (inatConnected) batchMode = true else onConnectInat() },
                         inatConnected = inatConnected,
                         offline = offline,
-                        enabled = reviewPhotoIsSynced(targetItem) && !offline && decidingId == null && identifyingId == null,
+                        enabled = reviewPhotoIsSynced(targetItem) && decidingId == null && identifyingId == null,
                         onNext = { if (index < queue.lastIndex) index += 1 },
                         onDecision = onDecision,
                         onRemoveFromReview = onRemoveFromReview,
@@ -522,7 +540,21 @@ private fun ReviewItemContent(
     onConnectInat: () -> Unit,
 ) {
     var selectedIndex by remember(item.id) { mutableIntStateOf(0) }
-    val selected = item.candidates.getOrNull(selectedIndex)
+    var selectedRegionalTaxonId by remember(item.id) { mutableStateOf<Long?>(null) }
+    val selectedBaseCandidate = item.candidates.getOrNull(selectedIndex)
+    val selectedRegionalSuggestion = selectedBaseCandidate?.regionalSuggestions
+        ?.firstOrNull { it.taxonId == selectedRegionalTaxonId }
+    val selected = if (selectedBaseCandidate != null && selectedRegionalSuggestion != null) {
+        selectedBaseCandidate.copy(
+            taxonId = selectedRegionalSuggestion.taxonId,
+            commonName = selectedRegionalSuggestion.commonName,
+            scientificName = selectedRegionalSuggestion.scientificName,
+            confidence = null,
+            regionalSuggestions = emptyList(),
+        )
+    } else {
+        selectedBaseCandidate
+    }
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(
             bottom = 72.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding(),
@@ -629,8 +661,28 @@ private fun ReviewItemContent(
                         CandidateRow(
                             candidate = candidate,
                             selected = selectedIndex == candidateIndex,
-                            onClick = { selectedIndex = candidateIndex },
+                            onClick = {
+                                selectedIndex = candidateIndex
+                                selectedRegionalTaxonId = null
+                            },
                         )
+                    }
+                    selectedBaseCandidate?.regionalSuggestions?.takeIf { it.isNotEmpty() }?.let { suggestions ->
+                        Spacer(Modifier.height(18.dp))
+                        Text("Regional possibilities", style = MaterialTheme.typography.titleMedium, color = Ink)
+                        Text(
+                            "Nearby iNaturalist observations · geographic evidence only, separate from photo confidence.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = InkMuted,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 7.dp),
+                        )
+                        suggestions.forEach { suggestion ->
+                            RegionalSuggestionButton(
+                                suggestion = suggestion,
+                                selected = selectedRegionalSuggestion?.taxonId == suggestion.taxonId,
+                                onClick = { selectedRegionalTaxonId = suggestion.taxonId },
+                            )
+                        }
                     }
 
                     Button(
@@ -641,7 +693,13 @@ private fun ReviewItemContent(
                         if (deciding) CircularProgressIndicator(Modifier.size(19.dp), color = Paper, strokeWidth = 2.dp)
                         else Icon(Icons.Rounded.Check, null)
                         Spacer(Modifier.width(8.dp))
-                        Text(if (selectedIndex == 0) "Confirm ID" else "Use this ID")
+                        Text(
+                            when {
+                                selectedRegionalSuggestion != null -> "Confirm regional ID"
+                                selectedIndex == 0 -> "Confirm ID"
+                                else -> "Use this ID"
+                            },
+                        )
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(onClick = onNext, enabled = hasNext && deciding.not(), modifier = Modifier.weight(1f)) {
@@ -681,6 +739,33 @@ private fun ReviewItemContent(
             }
         }
         item { IdentificationSafetyFooter() }
+    }
+}
+
+@Composable
+private fun RegionalSuggestionButton(
+    suggestion: RegionalSpeciesSuggestion,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+        colors = ButtonDefaults.outlinedButtonColors(
+            containerColor = if (selected) com.hikejournal.app.ui.theme.Fern else Color.Transparent,
+            contentColor = Ink,
+        ),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Text(suggestion.commonName, style = MaterialTheme.typography.titleSmall, color = Ink)
+            Text(
+                "${suggestion.scientificName} · ${suggestion.rank} · " +
+                    "${suggestion.observationCount} nearby record${if (suggestion.observationCount == 1) "" else "s"}" +
+                    if (suggestion.radiusKm > 0) " within ${suggestion.radiusKm} km" else "",
+                style = MaterialTheme.typography.bodySmall,
+                color = InkMuted,
+            )
+        }
     }
 }
 

@@ -369,5 +369,10 @@ abstract class OfflineDatabase : RoomDatabase() {
                 .build()
                 .also { instance = it }
         }
+
+        internal fun closeForTesting() = synchronized(this) {
+            instance?.close()
+            instance = null
+        }
     }
 }

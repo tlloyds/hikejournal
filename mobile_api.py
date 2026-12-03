@@ -2282,6 +2282,7 @@ def _candidate_payload(
     confidence: float | None,
     iconic_taxon_name: str = "Other",
     ecology: dict[str, Any] | None = None,
+    regional_suggestions: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     payload = {
         "taxon_id": taxon_id,
@@ -2293,10 +2294,53 @@ def _candidate_payload(
         payload["iconic_taxon_name"] = iconic_taxon_name
     if isinstance(ecology, dict):
         payload["ecology"] = ecology
+    if regional_suggestions:
+        payload["regional_suggestions"] = regional_suggestions
     return payload
 
 
+def _regional_suggestions_for(raw_payload: Any, parent_taxon_id: int | None) -> list[dict[str, Any]]:
+    if parent_taxon_id is None or not isinstance(raw_payload, dict):
+        return []
+    raw_suggestions = raw_payload.get("hikejournal_regional_suggestions")
+    if not isinstance(raw_suggestions, list):
+        return []
+    suggestions: list[dict[str, Any]] = []
+    for item in raw_suggestions:
+        if not isinstance(item, dict):
+            continue
+        try:
+            suggestion_parent_id = int(item.get("parent_taxon_id"))
+            taxon_id = int(item.get("taxon_id"))
+            observation_count = int(item.get("observation_count") or 0)
+            radius_km = int(item.get("radius_km") or 0)
+        except (TypeError, ValueError):
+            continue
+        if suggestion_parent_id != parent_taxon_id or taxon_id <= 0 or observation_count <= 0:
+            continue
+        common_name = str(item.get("common_name") or item.get("scientific_name") or "").strip()
+        scientific_name = str(item.get("scientific_name") or common_name).strip()
+        rank = str(item.get("rank") or "").strip().casefold()
+        if not common_name or not scientific_name or rank not in {
+            "subspecies", "variety", "form", "subvariety", "subform", "infrahybrid", "hybrid"
+        }:
+            continue
+        suggestions.append(
+            {
+                "taxon_id": taxon_id,
+                "common_name": common_name,
+                "scientific_name": scientific_name,
+                "rank": rank,
+                "iconic_taxon_name": str(item.get("iconic_taxon_name") or "Other").strip() or "Other",
+                "observation_count": observation_count,
+                "radius_km": max(radius_km, 0),
+            }
+        )
+    return suggestions[:3]
+
+
 def _review_candidates(observation: dict[str, Any]) -> list[dict[str, Any]]:
+    raw_payload = observation.get("raw_response_json")
     current = _candidate_payload(
         taxon_id=observation.get("taxon_id"),
         common_name=str(observation.get("common_name") or ""),
@@ -2308,9 +2352,9 @@ def _review_candidates(observation: dict[str, Any]) -> list[dict[str, Any]]:
             if observation.get("taxon_id") not in (None, "")
             else None
         ),
+        regional_suggestions=_regional_suggestions_for(raw_payload, observation.get("taxon_id")),
     )
     candidates = [current]
-    raw_payload = observation.get("raw_response_json")
     if not isinstance(raw_payload, dict) or raw_payload.get("manual_override"):
         return candidates
 
@@ -2352,6 +2396,7 @@ def _review_candidates(observation: dict[str, Any]) -> list[dict[str, Any]]:
                 common_name=candidate.common_name,
                 scientific_name=candidate.scientific_name,
                 confidence=candidate.confidence,
+                regional_suggestions=_regional_suggestions_for(raw_payload, candidate.taxon_id),
             )
         )
         if len(candidates) == 4:
@@ -2603,11 +2648,25 @@ def _build_mobile_grouped_species_candidate(
         reverse=True,
     )
     top_match = select_shared_candidate(aggregate_candidates, photo_count=len(processed_photos))
+    regional_suggestions: dict[tuple[Any, Any], dict[str, Any]] = {}
+    for candidate in individual_candidates.values():
+        candidate_payload = candidate.raw_payload
+        suggestions = (
+            candidate_payload.get("hikejournal_regional_suggestions")
+            if isinstance(candidate_payload, dict)
+            else None
+        )
+        for suggestion in suggestions if isinstance(suggestions, list) else []:
+            if not isinstance(suggestion, dict):
+                continue
+            identity = (suggestion.get("parent_taxon_id"), suggestion.get("taxon_id"))
+            regional_suggestions[identity] = suggestion
     raw_payload = {
         "grouped_cv": True,
         "group_size": len(processed_photos),
         "group_photo_ids": [str(photo.get("id") or "") for photo in processed_photos],
         "aggregate_candidates": aggregate_candidates,
+        "hikejournal_regional_suggestions": list(regional_suggestions.values()),
     }
     grouped_candidate = None
     if top_match is not None:
@@ -4891,7 +4950,7 @@ def decide_species_review(photo_id: str, payload: ReviewDecisionInput) -> dict[s
                 taxon_id=payload.candidate.taxon_id,
                 common_name=payload.candidate.common_name,
                 scientific_name=payload.candidate.scientific_name,
-                confidence=float(payload.candidate.confidence or 0),
+                confidence=payload.candidate.confidence,
                 raw_payload=(
                     observation.get("raw_response_json")
                     if isinstance((observation or {}).get("raw_response_json"), dict)

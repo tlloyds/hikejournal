@@ -102,6 +102,97 @@ def test_computer_vision_post_retries_temporary_transport_failure(monkeypatch) -
     assert len(attempts) == 2
 
 
+def test_regional_subspecies_suggestions_use_active_local_evidence_and_cache(monkeypatch) -> None:
+    class Response:
+        status_code = 200
+        text = ""
+
+        def __init__(self, payload):
+            self.payload = payload
+
+        def json(self):
+            return self.payload
+
+    calls = []
+    inat._regional_evidence_cache.clear()
+
+    def fake_request(method, url, **kwargs):
+        calls.append(url)
+        if url.endswith("/computervision/score_image"):
+            return Response(
+                {
+                    "results": [
+                        {
+                            "score": 0.91,
+                            "taxon": {
+                                "id": 27137,
+                                "name": "Coluber constrictor",
+                                "preferred_common_name": "North American Racer",
+                                "rank": "species",
+                            },
+                        }
+                    ]
+                }
+            )
+        if url.endswith("/observations"):
+            return Response(
+                {
+                    "results": [
+                        {"id": 1, "taxon": {"id": 27140, "rank": "subspecies"}},
+                        {"id": 2, "taxon": {"id": 27141, "rank": "subspecies"}},
+                    ]
+                }
+            )
+        if url.endswith("/taxa"):
+            return Response(
+                {
+                    "results": [
+                        {
+                            "id": 27140,
+                            "name": "Coluber constrictor ssp. priapus",
+                            "preferred_common_name": "Southern Black Racer",
+                            "rank": "subspecies",
+                            "is_active": True,
+                            "ancestor_ids": [1, 2, 27137, 27140],
+                            "iconic_taxon_name": "Reptilia",
+                            "observations_count": 2000,
+                        },
+                        {
+                            "id": 27141,
+                            "name": "Inactive synonym",
+                            "rank": "subspecies",
+                            "is_active": False,
+                            "ancestor_ids": [27137, 27141],
+                        },
+                    ]
+                }
+            )
+        raise AssertionError(f"Unexpected iNaturalist endpoint: {url}")
+
+    client = InatClient(access_token="token", base_url="https://api.example/v1")
+    client.cv_request_interval_seconds = 0
+    monkeypatch.setattr(client, "_request", fake_request)
+
+    first, first_payload = client.score_species_candidates(
+        image_bytes=b"image", filename="first.jpg", lat=27.9, lng=-82.5, observed_on=None
+    )
+    second, second_payload = client.score_species_candidates(
+        image_bytes=b"image", filename="second.jpg", lat=27.91, lng=-82.49, observed_on=None
+    )
+
+    suggestions = first_payload["hikejournal_regional_suggestions"]
+    assert suggestions == second_payload["hikejournal_regional_suggestions"]
+    assert len(suggestions) == 1
+    assert suggestions[0]["taxon_id"] == 27140
+    assert suggestions[0]["parent_taxon_id"] == 27137
+    assert suggestions[0]["observation_count"] == 1
+    assert suggestions[0]["common_name"] == "Southern Black Racer"
+    assert first[0].confidence == second[0].confidence == 0.91
+    assert first[0].raw_payload["hikejournal_regional_suggestions"] == suggestions
+    assert calls.count("https://api.example/v1/observations") == 1
+    assert calls.count("https://api.example/v1/taxa") == 1
+
+
 def test_parse_candidate_prefers_highest_score() -> None:
     payload = {
         "results": [

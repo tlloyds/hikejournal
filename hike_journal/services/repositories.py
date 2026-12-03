@@ -2105,7 +2105,7 @@ class HikeJournalRepository:
             "iconic_taxon_name": taxon_snapshot["iconic_taxon_name"],
             "common_name": candidate.common_name,
             "scientific_name": candidate.scientific_name,
-            "confidence": round(candidate.confidence, 4),
+            "confidence": round(candidate.confidence, 4) if candidate.confidence is not None else None,
             "status": "pending",
             "is_primary": True,
             "source": "inaturalist_cv",
@@ -2217,7 +2217,7 @@ class HikeJournalRepository:
             "iconic_taxon_name": taxon_snapshot["iconic_taxon_name"],
             "common_name": candidate.common_name,
             "scientific_name": candidate.scientific_name,
-            "confidence": round(candidate.confidence, 4),
+            "confidence": round(candidate.confidence, 4) if candidate.confidence is not None else None,
             "source": "inaturalist_cv",
             "identification_confidence": _identification_confidence(
                 candidate.confidence,
