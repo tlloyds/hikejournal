@@ -25,6 +25,9 @@ import com.hikejournal.app.data.DiscoveryProgress
 import com.hikejournal.app.data.DiscoveryTaxon
 import com.hikejournal.app.data.BriefingItem
 import com.hikejournal.app.data.FieldQuest
+import com.hikejournal.app.data.FieldChecklist
+import com.hikejournal.app.data.FieldChecklistKind
+import com.hikejournal.app.data.FieldChecklistSpeciesResult
 import com.hikejournal.app.data.FieldBriefing
 import com.hikejournal.app.data.FieldMark
 import com.hikejournal.app.data.FieldCelebration
@@ -131,6 +134,7 @@ data class AppState(
     val discoveryAreas: List<DiscoveryArea> = emptyList(),
     val nearbySpecies: NearbySpecies? = null,
     val speciesQuests: List<FieldQuest> = emptyList(),
+    val fieldChecklists: List<FieldChecklist> = emptyList(),
     val questMapQuest: FieldQuest? = null,
     val questMapNearby: NearbySpecies? = null,
     val questMapTaxon: DiscoveryTaxon? = null,
@@ -224,6 +228,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             isAuthLoading = BuildConfig.GOOGLE_AUTH_ENABLED && repository.hasStoredSession,
             locationLibraryStateCode = repository.selectedLocationStateCode,
             riverGaugeOptions = repository.riverGauges(),
+            fieldChecklists = repository.loadFieldChecklists(),
         ),
     )
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -370,6 +375,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         authAccount = refreshed.getOrThrow(),
+                        fieldChecklists = repository.loadFieldChecklists(),
                         isAuthLoading = false,
                         authError = null,
                     )
@@ -379,6 +385,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         authAccount = repository.authAccount,
+                        fieldChecklists = repository.loadFieldChecklists(),
                         isAuthLoading = false,
                         authError = null,
                     )
@@ -393,6 +400,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         authError = "Your sign-in expired. Choose your Google account to continue.",
                         locationLibraryStateCode = repository.selectedLocationStateCode,
                         riverGaugeOptions = repository.riverGauges(),
+                        fieldChecklists = repository.loadFieldChecklists(),
                     )
                 }
             }
@@ -408,6 +416,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update {
                     it.copy(
                         authAccount = authenticated.getOrThrow(),
+                        fieldChecklists = repository.loadFieldChecklists(),
                         isAuthLoading = false,
                         authError = null,
                         isLoading = true,
@@ -426,6 +435,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 authRequired = true,
                 authAccount = null,
+                fieldChecklists = emptyList(),
                 isAuthLoading = false,
                 authError = "Your sign-in expired. Choose your Google account to continue.",
                 isOffline = false,
@@ -464,6 +474,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 isLoading = false,
                 locationLibraryStateCode = repository.selectedLocationStateCode,
                 riverGaugeOptions = repository.riverGauges(),
+                fieldChecklists = repository.loadFieldChecklists(),
             )
         }
     }
@@ -480,6 +491,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         notice = "Your HikeJournal account was deleted.",
                         locationLibraryStateCode = repository.selectedLocationStateCode,
                         riverGaugeOptions = repository.riverGauges(),
+                        fieldChecklists = emptyList(),
                     )
                 }
                 .onFailure { error ->
@@ -931,6 +943,47 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
         }
+    }
+
+    fun createFieldChecklist(title: String, kind: FieldChecklistKind): FieldChecklist? {
+        val normalizedTitle = title.trim()
+        if (normalizedTitle.isBlank()) return null
+        val checklist = FieldChecklist(
+            id = UUID.randomUUID().toString(),
+            title = normalizedTitle,
+            kind = kind,
+        )
+        persistFieldChecklists(_state.value.fieldChecklists.let { listOf(checklist) + it })
+        return checklist
+    }
+
+    fun updateFieldChecklist(checklist: FieldChecklist) {
+        val current = _state.value.fieldChecklists.firstOrNull { it.id == checklist.id } ?: return
+        if (current.kind != checklist.kind) return
+        val normalized = checklist.copy(
+            title = checklist.title.trim().ifBlank { current.title },
+            entries = checklist.entries.distinctBy { entry ->
+                when (checklist.kind) {
+                    FieldChecklistKind.Places -> entry.referenceId
+                    FieldChecklistKind.Species -> entry.taxonId?.let { "taxon:$it" } ?: "key:${entry.referenceId}"
+                }
+            },
+        )
+        persistFieldChecklists(
+            _state.value.fieldChecklists.map { if (it.id == checklist.id) normalized else it },
+        )
+    }
+
+    fun deleteFieldChecklist(checklistId: String) {
+        persistFieldChecklists(_state.value.fieldChecklists.filterNot { it.id == checklistId })
+    }
+
+    suspend fun searchFieldChecklistSpecies(query: String): List<FieldChecklistSpeciesResult> =
+        repository.searchFieldChecklistSpecies(query)
+
+    private fun persistFieldChecklists(checklists: List<FieldChecklist>) {
+        repository.saveFieldChecklists(checklists)
+        _state.update { it.copy(fieldChecklists = checklists) }
     }
 
     private suspend fun refreshJournalAfterSync(hikeId: String) {
@@ -3232,7 +3285,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun updateConnection(serverUrl: String, pairingKey: String) {
         repository.updateConnection(serverUrl, pairingKey)
         mapDataValidated = false
-        _state.update { AppState(locationLibraryStateCode = repository.selectedLocationStateCode) }
+        _state.update {
+            AppState(
+                locationLibraryStateCode = repository.selectedLocationStateCode,
+                fieldChecklists = repository.loadFieldChecklists(),
+            )
+        }
         refreshCompanionConfig()
         refreshLibrary(initial = true)
     }

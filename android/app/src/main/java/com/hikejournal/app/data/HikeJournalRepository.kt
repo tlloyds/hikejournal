@@ -56,6 +56,8 @@ class HikeJournalRepository(context: Context) {
     private val api = HikeJournalApi(appContext)
     private val riverGaugePreferences = RiverGaugePreferences(appContext)
     private val locationLibraryPreferences = LocationLibraryPreferences(appContext)
+    private val fieldChecklistPreferences = FieldChecklistPreferences(appContext)
+    private val fieldChecklistSpeciesSearch = FieldChecklistSpeciesSearchClient()
     private val outdoorConditions = OutdoorConditionsClient()
     private val fieldQueue = FieldOperationQueue(appContext)
     private val trackingRepository = TrackingRepository.get(appContext)
@@ -98,7 +100,9 @@ class HikeJournalRepository(context: Context) {
     }
 
     suspend fun deleteAccount() {
+        val checklistOwner = fieldChecklistOwnerScope()
         api.deleteAccount()
+        fieldChecklistPreferences.clear(checklistOwner)
         clearLocalAccountData()
     }
 
@@ -235,6 +239,19 @@ class HikeJournalRepository(context: Context) {
     fun selectLocationState(stateCode: String) {
         locationLibraryPreferences.setSelectedStateCode(stateCode)
     }
+
+    fun loadFieldChecklists(): List<FieldChecklist> =
+        fieldChecklistPreferences.load(fieldChecklistOwnerScope())
+
+    fun saveFieldChecklists(checklists: List<FieldChecklist>) {
+        fieldChecklistPreferences.save(fieldChecklistOwnerScope(), checklists)
+    }
+
+    suspend fun searchFieldChecklistSpecies(query: String): List<FieldChecklistSpeciesResult> =
+        fieldChecklistSpeciesSearch.search(query)
+
+    private fun fieldChecklistOwnerScope(): String =
+        api.authAccount?.subject?.takeIf(String::isNotBlank) ?: "local"
 
     suspend fun loadHikeLocations(stateCode: String): LoadResult<List<HikeLocation>> = loadWithCache(
         cacheFile = File(cacheDirectory, "hike-locations-${normalizeUsStateCode(stateCode)}.json"),

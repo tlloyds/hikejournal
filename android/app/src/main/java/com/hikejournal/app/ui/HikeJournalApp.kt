@@ -906,6 +906,9 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                 destination == TopDestination.Species -> SpeciesIndexScreen(
                     species = state.species,
                     hikes = state.hikes,
+                    locations = state.hikeLocations,
+                    locationsLoading = state.isHikeLocationsLoading,
+                    fieldChecklists = state.fieldChecklists,
                     discoveryAreas = state.discoveryAreas,
                     nearbySpecies = state.nearbySpecies,
                     quests = state.speciesQuests,
@@ -924,6 +927,11 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     onRefresh = { viewModel.loadSpecies(force = true) },
                     onRefreshDiscovery = { viewModel.loadSpeciesDiscovery(force = true) },
                     onOpenDiscovery = { viewModel.loadSpeciesDiscovery() },
+                    onOpenChecklists = { viewModel.loadHikeLocations() },
+                    onCreateChecklist = viewModel::createFieldChecklist,
+                    onUpdateChecklist = viewModel::updateFieldChecklist,
+                    onDeleteChecklist = viewModel::deleteFieldChecklist,
+                    searchChecklistSpecies = viewModel::searchFieldChecklistSpecies,
                     onLoadNearby = viewModel::loadNearbySpecies,
                     onSaveQuest = { title, hikeId, focusIds, onSaved ->
                         viewModel.saveNearbyQuest(title, hikeId, focusIds, onSaved)

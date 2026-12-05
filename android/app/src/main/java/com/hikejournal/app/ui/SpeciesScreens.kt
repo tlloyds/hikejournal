@@ -121,7 +121,11 @@ import com.hikejournal.app.data.Encounter
 import com.hikejournal.app.data.DiscoveryArea
 import com.hikejournal.app.data.DiscoveryTaxon
 import com.hikejournal.app.data.FieldQuest
+import com.hikejournal.app.data.FieldChecklist
+import com.hikejournal.app.data.FieldChecklistKind
+import com.hikejournal.app.data.FieldChecklistSpeciesResult
 import com.hikejournal.app.data.Hike
+import com.hikejournal.app.data.HikeLocation
 import com.hikejournal.app.data.NearbySpecies
 import com.hikejournal.app.data.ObservationTypeFilter
 import com.hikejournal.app.data.Photo
@@ -159,6 +163,7 @@ private enum class SpeciesMode(val label: String) {
     Collection("Collection"),
     Nearby("Nearby"),
     Quests("Field Quests"),
+    Checklists("Checklists"),
 }
 
 private const val QuestFocusLimit = 10
@@ -178,6 +183,9 @@ data class SpeciesCollectionPreferences(
 fun SpeciesIndexScreen(
     species: List<SpeciesRecord>,
     hikes: List<Hike>,
+    locations: List<HikeLocation>,
+    locationsLoading: Boolean,
+    fieldChecklists: List<FieldChecklist>,
     discoveryAreas: List<DiscoveryArea>,
     nearbySpecies: NearbySpecies?,
     quests: List<FieldQuest>,
@@ -196,6 +204,11 @@ fun SpeciesIndexScreen(
     onRefresh: () -> Unit,
     onRefreshDiscovery: () -> Unit,
     onOpenDiscovery: () -> Unit,
+    onOpenChecklists: () -> Unit,
+    onCreateChecklist: (String, FieldChecklistKind) -> FieldChecklist?,
+    onUpdateChecklist: (FieldChecklist) -> Unit,
+    onDeleteChecklist: (String) -> Unit,
+    searchChecklistSpecies: suspend (String) -> List<FieldChecklistSpeciesResult>,
     onLoadNearby: (String?, String, Int, List<String>, Double?, Double?, Int) -> Unit,
     onSaveQuest: (String, String?, List<Long>, (FieldQuest) -> Unit) -> Unit,
     onSaveQuestFocus: (FieldQuest, List<Long>) -> Unit,
@@ -268,7 +281,7 @@ fun SpeciesIndexScreen(
         nearbyResultLimit = nearbySpecies?.resultLimit ?: StandardNearbyLimit
     }
     LaunchedEffect(mode) {
-        if (mode != SpeciesMode.Collection) onOpenDiscovery()
+        if (mode == SpeciesMode.Nearby || mode == SpeciesMode.Quests) onOpenDiscovery()
     }
     LaunchedEffect(initialNearbyAreaName, discoveryAreas) {
         if (initialNearbyAreaName != null) {
@@ -348,6 +361,7 @@ fun SpeciesIndexScreen(
             "${it.progress.collectedCount} of ${it.progress.totalCount} collected"
         } ?: "Seasonal field list"
         SpeciesMode.Quests -> "${visibleQuests.size} ${if (showArchivedQuests) "archived" else "active"} quests"
+        SpeciesMode.Checklists -> "${fieldChecklists.size} saved ${if (fieldChecklists.size == 1) "checklist" else "checklists"}"
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -386,15 +400,18 @@ fun SpeciesIndexScreen(
                     SpeciesMode.Collection -> "Field Guide"
                     SpeciesMode.Nearby -> "Nearby Field List"
                     SpeciesMode.Quests -> "Field Quests"
+                    SpeciesMode.Checklists -> "Field Checklists"
                 },
                 detail = headerCount + if (offline) " · offline" else "",
                 actions = {
-                    IconButton(
-                        onClick = { if (mode == SpeciesMode.Collection) onRefresh() else onRefreshDiscovery() },
-                        enabled = !loading && !refreshing && !discoveryLoading,
-                    ) {
-                        if (loading || refreshing || discoveryLoading) CircularProgressIndicator(Modifier.size(20.dp), color = Paper, strokeWidth = 2.dp)
-                        else Icon(Icons.Rounded.Refresh, "Refresh species", tint = Paper)
+                    if (mode != SpeciesMode.Checklists) {
+                        IconButton(
+                            onClick = { if (mode == SpeciesMode.Collection) onRefresh() else onRefreshDiscovery() },
+                            enabled = !loading && !refreshing && !discoveryLoading,
+                        ) {
+                            if (loading || refreshing || discoveryLoading) CircularProgressIndicator(Modifier.size(20.dp), color = Paper, strokeWidth = 2.dp)
+                            else Icon(Icons.Rounded.Refresh, "Refresh species", tint = Paper)
+                        }
                     }
                 },
             )
@@ -404,11 +421,12 @@ fun SpeciesIndexScreen(
                 mode = mode,
                 onMode = {
                     if (it == SpeciesMode.Quests && mode != SpeciesMode.Quests) selectedQuestId = null
+                    if (it == SpeciesMode.Checklists && mode != SpeciesMode.Checklists) onOpenChecklists()
                     mode = it
                 },
             )
         }
-        if (!discoveryNotice.isNullOrBlank() && mode != SpeciesMode.Collection) {
+        if (!discoveryNotice.isNullOrBlank() && mode != SpeciesMode.Collection && mode != SpeciesMode.Checklists) {
             item {
                 Text(
                     discoveryNotice,
@@ -955,6 +973,22 @@ fun SpeciesIndexScreen(
                     else if (showArchivedQuests) "No archived quests." else "Save a nearby field list to make your first quest.",
                 )
                 }
+            }
+        }
+        SpeciesMode.Checklists -> {
+            item {
+                FieldChecklistsContent(
+                    checklists = fieldChecklists,
+                    locations = locations,
+                    species = species,
+                    hikes = hikes,
+                    locationsLoading = locationsLoading,
+                    onLoadLocations = onOpenChecklists,
+                    onCreate = onCreateChecklist,
+                    onUpdate = onUpdateChecklist,
+                    onDelete = onDeleteChecklist,
+                    onSearchSpecies = searchChecklistSpecies,
+                )
             }
         }
         }
