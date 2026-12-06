@@ -6,6 +6,7 @@ from typing import Any, Callable
 from hike_journal.domain.discovery import INFRASPECIES_RANKS
 from hike_journal.config import settings
 from hike_journal.services.inat import InatClient, InatRequestError
+from hike_journal.services.florida_plant_nativity import florida_plant_snapshot
 from hike_journal.services.repositories import HikeJournalRepository
 from hike_journal.services.wikipedia import fill_missing_wikipedia_summary
 
@@ -202,6 +203,12 @@ def ensure_observation_taxonomy(
 
     if not enrichment:
         return False
+    reference_ecology = florida_plant_snapshot(
+        enrichment, region_code=settings.inat_ecology_region,
+        place_id=settings.inat_ecology_place_id, previous=enrichment.get("ecology"),
+    )
+    if reference_ecology is not None:
+        enrichment = {**enrichment, "ecology": reference_ecology}
     enrichment, _ = fill_missing_wikipedia_summary(enrichment)
     resolution = taxonomy_resolution_fields(enrichment)
     updated = repository.update_observation_taxon_resolution(

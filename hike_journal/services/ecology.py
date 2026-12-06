@@ -40,6 +40,12 @@ def build_ecology_snapshot(
 ) -> dict[str, Any]:
     """Convert iNaturalist's place-specific value into HikeJournal's contract."""
     value, details = _raw_establishment_value(enrichment)
+    place = details.get("place") if isinstance(details.get("place"), dict) else {}
+    reported_id = place.get("id")
+    if place_id is not None and reported_id is not None and str(reported_id) != str(place_id):
+        # Never relabel provider evidence from a broader/different place as local.
+        value = ""
+        place = {}
     if value == "endemic":
         establishment = "endemic"
         label = "native"
@@ -63,7 +69,6 @@ def build_ecology_snapshot(
         label = "unknown"
         invasive = "unknown"
 
-    place = details.get("place") if isinstance(details.get("place"), dict) else {}
     normalized_region = _text(region_code) or _text(place.get("display_name")) or "unknown"
     taxon_id = enrichment.get("taxon_id")
     resolved_source_url = source_url

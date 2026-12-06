@@ -140,6 +140,7 @@ from hike_journal.services.supabase_transport import build_supabase_client
 from hike_journal.services.edibility import EdibilityReference, load_edibility_reference, taxon_id
 from hike_journal.services.edibility_lookup import CATALOG_VERSION, EdibilityLookup
 from hike_journal.services.taxonomy import ensure_observation_taxonomy
+from hike_journal.services.florida_plant_nativity import florida_plant_snapshot
 from hike_journal.services.weather import (
     OpenMeteoWeatherProvider,
     WeatherProviderError,
@@ -2191,16 +2192,25 @@ def _build_species_payloads(
             ),
             "Other",
         )
-        ecology = _observation_ecology_payload(
-            next(
-                (
-                    item
-                    for item in ordered
-                    if _observation_ecology_payload(item).get("label") != "unknown"
-                ),
-                lead,
-            )
-        )
+        ecology_options = [_observation_ecology_payload(item) for item in ordered]
+        known_ecology = [item for item in ecology_options if item["label"] != "unknown"]
+        # A species-level card can contain multiple distinct infraspecific IDs.
+        # Don't hide a known conflict or a flora-documented mixed species behind
+        # whichever observation happened to arrive first.
+        disputed = next((item for item in ecology_options if (
+            item["label"] == "unknown" and item["source"] == "florida_plant_atlas"
+        )), None)
+        if disputed is not None:
+            ecology = disputed
+        elif (
+            iconic_taxon_name.casefold() == "plantae"
+            and any(item["label"] == "native" for item in known_ecology)
+            and any(item["label"] in {"non_native", "invasive"} for item in known_ecology)
+        ):
+            ecology = {**known_ecology[0], "label": "unknown", "establishment_status": "unknown",
+                       "source": "", "source_url": ""}
+        else:
+            ecology = known_ecology[0] if known_ecology else ecology_options[0]
         edibility = None
         edibility_by_taxon = []
         if reference:
@@ -2272,6 +2282,17 @@ def _observation_ecology_payload(observation: dict[str, Any]) -> dict[str, Any]:
     snapshot = enrichment.get("ecology") if isinstance(enrichment, dict) else None
     if not isinstance(snapshot, dict):
         snapshot = {}
+    recorded_region = snapshot.get("region_code") or observation.get("ecology_region_code")
+    if not recorded_region or recorded_region == settings.inat_ecology_region:
+        reference_ecology = florida_plant_snapshot(
+            observation, region_code=settings.inat_ecology_region, place_id=settings.inat_ecology_place_id,
+            previous={
+                "label": snapshot.get("label") or observation.get("ecology_label"),
+                "region_code": recorded_region,
+            },
+        )
+        if reference_ecology is not None:
+            snapshot = reference_ecology
     label = str(snapshot.get("label") or observation.get("ecology_label") or "unknown").strip().casefold()
     if label not in {"native", "non_native", "invasive", "unknown"}:
         label = "unknown"

@@ -13,6 +13,7 @@ import requests
 
 from hike_journal.domain.discovery import INFRASPECIES_RANKS, plain_text
 from hike_journal.services.ecology import build_ecology_snapshot, ecology_display_label
+from hike_journal.services.florida_plant_nativity import FLORIDA_INAT_PLACE, FLORIDA_REGION, florida_plant_snapshot
 from hike_journal.services.usda_plants import USDAPlantsClient, USDAPlantRequestError
 from hike_journal.config import (
     load_inat_token_record_for_user,
@@ -363,7 +364,7 @@ class InatClient:
             raise InatRequestError("iNaturalist taxon lookup returned no usable taxon details.")
         return self._with_plant_ecology_fallback(extract_taxon_enrichment(
             results[0],
-            ecology_region_code=settings.inat_ecology_region,
+            ecology_region_code=settings.inat_ecology_region if place_id == settings.inat_ecology_place_id else "unknown",
             ecology_place_id=place_id,
         ))
 
@@ -404,7 +405,7 @@ class InatClient:
                     continue
                 enrichment = extract_taxon_enrichment(
                     taxon,
-                    ecology_region_code=settings.inat_ecology_region,
+                    ecology_region_code=settings.inat_ecology_region if place_id == settings.inat_ecology_place_id else "unknown",
                     ecology_place_id=place_id,
                 )
                 if enrichment.get("taxon_id") is not None:
@@ -537,7 +538,14 @@ class InatClient:
             return enrichment
         if (_coerce_text(enrichment.get("iconic_taxon_name")) or "").casefold() != "plantae":
             return enrichment
-        if ecology_display_label(enrichment.get("ecology")) != "unknown":
+        ecology = enrichment.get("ecology") or {}
+        if (
+            ecology.get("region_code") != FLORIDA_REGION
+            or ecology.get("place_id") != FLORIDA_INAT_PLACE
+            or settings.usda_plants_state_name.casefold() != "florida"
+            or ecology.get("source") in {"florida_plant_atlas", "botanical_reference"}
+            or ecology_display_label(ecology) != "unknown"
+        ):
             return enrichment
         try:
             fallback = self.plant_status_client.fetch_status(
@@ -1149,11 +1157,15 @@ def extract_taxon_enrichment(
         if isinstance(taxon.get("establishment_means"), (dict, str))
         else None,
     }
-    enrichment["ecology"] = build_ecology_snapshot(
+    provider_ecology = build_ecology_snapshot(
         enrichment,
         region_code=ecology_region_code,
         place_id=ecology_place_id,
     )
+    enrichment["ecology"] = florida_plant_snapshot(
+        enrichment, region_code=ecology_region_code, place_id=ecology_place_id,
+        previous=provider_ecology,
+    ) or provider_ecology
     return enrichment
 
 

@@ -86,8 +86,14 @@ def main() -> int:
             if isinstance(existing_ecology, dict)
             else "unknown"
         )
+        proposed = enrichment.get("ecology") or {}
+        flora_conflict = (
+            proposed.get("source") in {"florida_plant_atlas", "botanical_reference"}
+            and proposed.get("label") != existing_label
+        )
         if (
-            isinstance(existing_ecology, dict)
+            not flora_conflict
+            and isinstance(existing_ecology, dict)
             and str(existing_ecology.get("region_code") or "")
             == settings.inat_ecology_region
             and existing_label != "unknown"
