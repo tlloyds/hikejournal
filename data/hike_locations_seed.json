@@ -29883,6 +29883,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Al Lopez Park Trail"
+    ],
+    "county": "Hillsborough",
+    "lat": 27.99579,
+    "lng": -82.50345,
+    "location_type": "park",
+    "manager_name": "City Of Tampa",
+    "manager_type": "local",
+    "name": "Al Lopez Park",
+    "region": "Florida",
+    "slug": "al-lopez-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1426",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 27.831269,
@@ -30040,6 +30058,42 @@
   },
   {
     "aliases": [
+      "Alfred A Ring Park Trail"
+    ],
+    "county": "Alachua",
+    "lat": 29.67408,
+    "lng": -82.34821,
+    "location_type": "park",
+    "manager_name": "City Of Gainesville",
+    "manager_type": "local",
+    "name": "Alfred A. Ring Park",
+    "region": "Florida",
+    "slug": "alfred-a-ring-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:840",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Alfred B. Maclay Gardens State Park Trail"
+    ],
+    "county": "Leon",
+    "lat": 30.51619,
+    "lng": -84.24621,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Alfred B. Maclay Gardens State Park",
+    "region": "Florida",
+    "slug": "alfred-b-maclay-gardens-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00002",
+    "source_url": "https://www.floridastateparks.org/MaclayGardens",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Nature Trail"
     ],
     "county": null,
@@ -30068,6 +30122,24 @@
     "source": "usgs_pad_us",
     "source_slug": "191525",
     "source_url": "https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-overview",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Anastasia State Park Trail"
+    ],
+    "county": "St. Johns",
+    "lat": 29.86747,
+    "lng": -81.27547,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Anastasia State Park",
+    "region": "Florida",
+    "slug": "anastasia-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00003",
+    "source_url": "https://www.floridastateparks.org/anastasia",
     "state": "FL"
   },
   {
@@ -30206,6 +30278,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "016bb438-faeb-4c39-bc95-00e878f94272",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Aucilla Wildlife Management Area Trail"
+    ],
+    "county": "Jefferson, Taylor",
+    "lat": 30.18367,
+    "lng": -83.95678,
+    "location_type": "area",
+    "manager_name": "Florida Fish And Wildlife Conservation Commission",
+    "manager_type": "state",
+    "name": "Aucilla Wildlife Management Area",
+    "region": "Florida",
+    "slug": "aucilla-wildlife-management-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:222",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -30444,6 +30534,40 @@
   },
   {
     "aliases": [
+      "Big Lagoon State Park Trail"
+    ],
+    "county": "Escambia",
+    "lat": 30.31749,
+    "lng": -87.41308,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Big Lagoon State Park",
+    "region": "Florida",
+    "slug": "big-lagoon-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00128",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/big-lagoon-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Hamilton, Columbia",
+    "lat": 30.343466,
+    "lng": -82.7376,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Big Shoals State Park",
+    "region": "Florida",
+    "slug": "big-shoals-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00213",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/big-shoals-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Jones Cut Trail"
     ],
     "county": null,
@@ -30469,6 +30593,24 @@
     "slug": "big-tree-park",
     "source": "cfl_hike_planner_routes",
     "source_slug": "bigtree",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Bill Baggs Cape Florida State Park Trail"
+    ],
+    "county": "Miami-Dade",
+    "lat": 25.67927,
+    "lng": -80.16108,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Bill Baggs Cape Florida State Park",
+    "region": "Florida",
+    "slug": "bill-baggs-cape-florida-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00011",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/bill-baggs-cape-florida-state-park",
     "state": "FL"
   },
   {
@@ -30807,6 +30949,22 @@
   },
   {
     "aliases": [],
+    "county": "Lee",
+    "lat": 26.46291,
+    "lng": -81.9667,
+    "location_type": "park",
+    "manager_name": "Lee County",
+    "manager_type": "local",
+    "name": "Bowditch Point Park",
+    "region": "Florida",
+    "slug": "bowditch-point-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:697",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
     "county": null,
     "lat": 27.724806,
     "lng": -82.650194,
@@ -30816,6 +30974,22 @@
     "slug": "boyd-hill-nature-preserve",
     "source": "cfl_hike_planner_routes",
     "source_slug": "boydhill",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Duval",
+    "lat": 30.19987,
+    "lng": -81.86971,
+    "location_type": "area",
+    "manager_name": "Florida Fish And Wildlife Conservation Commission",
+    "manager_type": "state",
+    "name": "Branan Field Wildlife and Environmental Area",
+    "region": "Florida",
+    "slug": "branan-field-wildlife-and-environmental-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1777",
+    "source_url": "https://myfwc.com/recreation/lead/branan-field/",
     "state": "FL"
   },
   {
@@ -30997,6 +31171,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Bulow Plantation Ruins Historic State Park Trail"
+    ],
+    "county": "Flagler",
+    "lat": 29.436,
+    "lng": -81.1407,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Bulow Plantation Ruins Historic State Park",
+    "region": "Florida",
+    "slug": "bulow-plantation-ruins-historic-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00009",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/bulow-plantation-ruins-historic-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 29.166,
@@ -31100,6 +31292,42 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Caloosahatchee Creeks Preserve Trail"
+    ],
+    "county": "Lee",
+    "lat": 26.71012,
+    "lng": -81.79467,
+    "location_type": "preserve",
+    "manager_name": "Lee County",
+    "manager_type": "local",
+    "name": "Caloosahatchee Creeks Preserve",
+    "region": "Florida",
+    "slug": "caloosahatchee-creeks-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:3029",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Caloosahatchee Regional Park Trail"
+    ],
+    "county": "Lee",
+    "lat": 26.72231,
+    "lng": -81.64463,
+    "location_type": "park",
+    "manager_name": "Lee County",
+    "manager_type": "local",
+    "name": "Caloosahatchee Regional Park",
+    "region": "Florida",
+    "slug": "caloosahatchee-regional-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:26",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 27.667312,
@@ -31110,6 +31338,40 @@
     "slug": "camp-bayou-nature-preserve",
     "source": "cfl_hike_planner_routes",
     "source_slug": "camp-bayou-nature-preserve",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Hamilton",
+    "lat": 30.3869,
+    "lng": -82.91675,
+    "location_type": "area",
+    "manager_name": "Suwannee River Water Management District",
+    "manager_type": "district",
+    "name": "Camp Branch Conservation Area",
+    "region": "Florida",
+    "slug": "camp-branch-conservation-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:2081",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Camp Helen State Park Trail"
+    ],
+    "county": "Bay",
+    "lat": 30.2707,
+    "lng": -85.99067,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Camp Helen State Park",
+    "region": "Florida",
+    "slug": "camp-helen-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00247",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/camp-helen-state-park",
     "state": "FL"
   },
   {
@@ -31139,6 +31401,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "00c7a236-a07c-4593-b009-1388d4b611e0",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Carl Duval Moore State Forest And Park Trail"
+    ],
+    "county": "Putnam",
+    "lat": 29.63526,
+    "lng": -81.86604,
+    "location_type": "forest",
+    "manager_name": "Florida Forest Service",
+    "manager_type": "state",
+    "name": "Carl Duval Moore State Forest",
+    "region": "Florida",
+    "slug": "carl-duval-moore-state-forest-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:598",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -31370,6 +31650,24 @@
   },
   {
     "aliases": [
+      "Charlotte Harbor Preserve State Park Trail"
+    ],
+    "county": "Lee, Charlotte",
+    "lat": 26.62648,
+    "lng": -82.09179,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Charlotte Harbor Preserve State Park",
+    "region": "Florida",
+    "slug": "charlotte-harbor-preserve-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00029",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/charlotte-harbor-preserve-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Chassahowitzka Driving Tour Trail",
       "Pull Tree Tram Trail",
       "Wild Turkey Trace Trail"
@@ -31436,6 +31734,24 @@
     "slug": "chinsegut-conservation-center-tract",
     "source": "cfl_hike_planner_routes",
     "source_slug": "chinsegut",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Chinsegut Wildlife And Environmental Area Trail"
+    ],
+    "county": "Hernando",
+    "lat": 28.62313,
+    "lng": -82.3516,
+    "location_type": "area",
+    "manager_name": "Florida Fish And Wildlife Conservation Commission",
+    "manager_type": "state",
+    "name": "Chinsegut Wildlife and Environmental Area",
+    "region": "Florida",
+    "slug": "chinsegut-wildlife-and-environmental-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1943",
+    "source_url": "https://myfwc.com/recreation/lead/chinsegut/",
     "state": "FL"
   },
   {
@@ -31642,6 +31958,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Collier Seminole State Park Trail"
+    ],
+    "county": "Collier",
+    "lat": 25.99803,
+    "lng": -81.57196,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Collier-Seminole State Park",
+    "region": "Florida",
+    "slug": "collier-seminole-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00013",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/collier-seminole-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 28.3022,
@@ -31723,6 +32057,24 @@
   },
   {
     "aliases": [
+      "Corkscrew Swamp Sanctuary Trail"
+    ],
+    "county": "Collier",
+    "lat": 26.3708,
+    "lng": -81.61293,
+    "location_type": "area",
+    "manager_name": "National Audubon Society",
+    "manager_type": "nonprofit",
+    "name": "Corkscrew Swamp Sanctuary",
+    "region": "Florida",
+    "slug": "corkscrew-swamp-sanctuary-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1599",
+    "source_url": "https://corkscrew.audubon.org/visit",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Florida National Scenic Trail"
     ],
     "county": null,
@@ -31735,6 +32087,22 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "{1529673B-849C-48BB-AF14-1F077E7E9513}",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Collier",
+    "lat": 26.49143,
+    "lng": -81.52919,
+    "location_type": "trail",
+    "manager_name": "South Florida Water Management District",
+    "manager_type": "district",
+    "name": "CREW Marsh Trails",
+    "region": "Florida",
+    "slug": "crew-marsh-trails-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:676",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -31964,6 +32332,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Curry Hammock State Park Trail"
+    ],
+    "county": "Monroe",
+    "lat": 24.74207,
+    "lng": -81.00088,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Curry Hammock State Park",
+    "region": "Florida",
+    "slug": "curry-hammock-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00228",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/curry-hammock-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 28.649,
@@ -31974,6 +32360,24 @@
     "slug": "cypress-circle",
     "source": "cfl_hike_planner_routes",
     "source_slug": "cypress-circle",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Cypress Creek Natural Area Trails"
+    ],
+    "county": "Palm Beach",
+    "lat": 26.95105,
+    "lng": -80.17516,
+    "location_type": "area",
+    "manager_name": "Palm Beach County",
+    "manager_type": "local",
+    "name": "Cypress Creek Natural Area",
+    "region": "Florida",
+    "slug": "cypress-creek-natural-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:2273",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -32030,6 +32434,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Dagny Johnson Key Largo Hammock Botanical State Park Trail"
+    ],
+    "county": "Monroe",
+    "lat": 25.1849,
+    "lng": -80.35824,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Dagny Johnson Key Largo Hammock Botanical State Park",
+    "region": "Florida",
+    "slug": "dagny-johnson-key-largo-hammock-botanical-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00190",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/dagny-johnson-key-largo-hammock-botanical-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 29.132239,
@@ -32070,6 +32492,42 @@
   },
   {
     "aliases": [
+      "Deer Lake State Park Trail"
+    ],
+    "county": "Walton",
+    "lat": 30.3092,
+    "lng": -86.07352,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Deer Lake State Park",
+    "region": "Florida",
+    "slug": "deer-lake-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00248",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/deer-lake-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Deer Prairie Creek Preserve Trail"
+    ],
+    "county": "Sarasota",
+    "lat": 27.09447,
+    "lng": -82.32719,
+    "location_type": "preserve",
+    "manager_name": "Southwest Florida Water Management District",
+    "manager_type": "local",
+    "name": "Deer Prairie Creek Preserve",
+    "region": "Florida",
+    "slug": "deer-prairie-creek-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:59",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Florida Trail"
     ],
     "county": null,
@@ -32082,6 +32540,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "{D55D7987-A721-4537-B076-DDB63355649B}",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Devil'S Millhopper Geological State Park Trail"
+    ],
+    "county": "Alachua",
+    "lat": 29.70789,
+    "lng": -82.39392,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Devil's Millhopper Geological State Park",
+    "region": "Florida",
+    "slug": "devils-millhopper-geological-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00109",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/devils-millhopper-geological-state-park",
     "state": "FL"
   },
   {
@@ -32178,6 +32654,24 @@
     "slug": "doris-leeper-spruce-creek-preserve",
     "source": "cfl_hike_planner_routes",
     "source_slug": "doris-leeper-spruce-creek-preserve",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Dr. Julian G. Bruce St. George Island State Park Trail"
+    ],
+    "county": "Franklin",
+    "lat": 29.70295,
+    "lng": -84.77344,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Dr. Julian G. Bruce St. George Island State Park",
+    "region": "Florida",
+    "slug": "dr-julian-g-bruce-st-george-island-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00068",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/dr-julian-g-bruce-st-george-island-state-park",
     "state": "FL"
   },
   {
@@ -32283,6 +32777,24 @@
     "slug": "eagle-lake-park",
     "source": "cfl_hike_planner_routes",
     "source_slug": "eaglelake",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Eagles Roost"
+    ],
+    "county": "Orange",
+    "lat": 28.359892,
+    "lng": -81.211686,
+    "location_type": "preserve",
+    "manager_name": "Orange County",
+    "manager_type": "local",
+    "name": "Eagles Roost Preserve",
+    "region": "Florida",
+    "slug": "eagles-roost-preserve-fl",
+    "source": "orange_county_green_place",
+    "source_slug": "ER_Amenities_2023:9",
+    "source_url": "https://newsroom.ocfl.net/directory/trails-and-greenways/",
     "state": "FL"
   },
   {
@@ -32445,6 +32957,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Eden Gardens State Park Trail"
+    ],
+    "county": "Walton",
+    "lat": 30.37183,
+    "lng": -86.12239,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Eden Gardens State Park",
+    "region": "Florida",
+    "slug": "eden-gardens-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00020",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/eden-gardens-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 30.238536,
@@ -32569,6 +33099,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Emerson Point Park Trail"
+    ],
+    "county": "Manatee",
+    "lat": 27.53541,
+    "lng": -82.63073,
+    "location_type": "preserve",
+    "manager_name": "Manatee County",
+    "manager_type": "local",
+    "name": "Emerson Point Preserve",
+    "region": "Florida",
+    "slug": "emerson-point-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:114",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": "Brevard",
     "lat": 28.53335,
@@ -32680,6 +33228,42 @@
     "source": "usgs_pad_us",
     "source_slug": "62679",
     "source_url": "https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-overview",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Falling Waters State Park Trail"
+    ],
+    "county": "Washington",
+    "lat": 30.72861,
+    "lng": -85.53095,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Falling Waters State Park",
+    "region": "Florida",
+    "slug": "falling-waters-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00021",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/falling-waters-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Fanning Springs State Park Trail"
+    ],
+    "county": "Levy",
+    "lat": 29.5862,
+    "lng": -82.93052,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Fanning Springs State Park",
+    "region": "Florida",
+    "slug": "fanning-springs-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00241",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/fanning-springs-state-park",
     "state": "FL"
   },
   {
@@ -32860,6 +33444,24 @@
   },
   {
     "aliases": [
+      "Florida Caverns State Park Trail"
+    ],
+    "county": "Jackson",
+    "lat": 30.81064,
+    "lng": -85.24138,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Florida Caverns State Park",
+    "region": "Florida",
+    "slug": "florida-caverns-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00025",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/florida-caverns-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Sugarloaf Boulevard Trail",
       "Us 1 Trail"
     ],
@@ -32911,6 +33513,22 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "0294e4fc-d001-423d-b3b1-f3595979ea11",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Collier",
+    "lat": 26.16409,
+    "lng": -81.35265,
+    "location_type": "area",
+    "manager_name": "U.S. Fish and Wildlife Service",
+    "manager_type": "federal",
+    "name": "Florida Panther National Wildlife Refuge",
+    "region": "Florida",
+    "slug": "florida-panther-national-wildlife-refuge-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:890",
+    "source_url": "https://www.fws.gov/refuge/florida-panther/visit-us",
     "state": "FL"
   },
   {
@@ -33319,6 +33937,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Fort Clinch State Park Trail"
+    ],
+    "county": "Nassau",
+    "lat": 30.69852,
+    "lng": -81.44616,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Fort Clinch State Park",
+    "region": "Florida",
+    "slug": "fort-clinch-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00027",
+    "source_url": "https://www.floridastateparks.org/fortclinch",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 28.807342,
@@ -33450,6 +34086,40 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Fort Pierce Inlet State Park Trail"
+    ],
+    "county": "St. Lucie",
+    "lat": 27.475,
+    "lng": -80.2941,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Fort Pierce Inlet State Park",
+    "region": "Florida",
+    "slug": "fort-pierce-inlet-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00106",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/fort-pierce-inlet-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Gilchrist",
+    "lat": 29.91771,
+    "lng": -82.78221,
+    "location_type": "area",
+    "manager_name": "Florida Fish And Wildlife Conservation Commission",
+    "manager_type": "state",
+    "name": "Fort White Wildlife and Environmental Area",
+    "region": "Florida",
+    "slug": "fort-white-wildlife-and-environmental-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1800",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 30.576768,
@@ -33463,6 +34133,24 @@
     "source": "usgs_pad_us",
     "source_slug": "289735",
     "source_url": "https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-overview",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Four Mile Cove Ecological Preserve Trail"
+    ],
+    "county": "Lee",
+    "lat": 26.61034,
+    "lng": -81.91953,
+    "location_type": "preserve",
+    "manager_name": "City Of Cape Coral",
+    "manager_type": "local",
+    "name": "Four Mile Cove Ecological Preserve",
+    "region": "Florida",
+    "slug": "four-mile-cove-ecological-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:238",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -33508,6 +34196,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Fred Gannon Rocky Bayou State Park Trail"
+    ],
+    "county": "Okaloosa",
+    "lat": 30.49226,
+    "lng": -86.42448,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Fred Gannon Rocky Bayou State Park",
+    "region": "Florida",
+    "slug": "fred-gannon-rocky-bayou-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00065",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/fred-gannon-rocky-bayou-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 25.49763,
@@ -33550,6 +34256,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "{1C705886-4F41-45E8-B256-2CAE941B6B70}",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Garcon Point Water Management Area Trail"
+    ],
+    "county": "Santa Rosa",
+    "lat": 30.45652,
+    "lng": -87.08913,
+    "location_type": "area",
+    "manager_name": "Garcon Point Wildlife Management Area",
+    "manager_type": "district",
+    "name": "Garcon Point Wildlife Management Area",
+    "region": "Florida",
+    "slug": "garcon-point-wildlife-management-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:481",
+    "source_url": "https://myfwc.com/recreation/cooperative/garcon-point/",
     "state": "FL"
   },
   {
@@ -33791,6 +34515,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Grayton Beach State Park Trail"
+    ],
+    "county": "Walton",
+    "lat": 30.32421,
+    "lng": -86.15236,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Grayton Beach State Park",
+    "region": "Florida",
+    "slug": "grayton-beach-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00033",
+    "source_url": "https://www.floridastateparks.org/graytonbeach",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 29.77664,
@@ -33876,6 +34618,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "0aed845a-4163-4849-a6a1-9fd1b20a7b9e",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Gum Root Park Trail"
+    ],
+    "county": "Alachua",
+    "lat": 29.67744,
+    "lng": -82.23923,
+    "location_type": "park",
+    "manager_name": "City Of Gainesville",
+    "manager_type": "local",
+    "name": "Gum Root Park",
+    "region": "Florida",
+    "slug": "gum-root-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1125",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -33966,6 +34726,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Hardee Lakes Park Trail"
+    ],
+    "county": "Hardee",
+    "lat": 27.61898,
+    "lng": -81.95956,
+    "location_type": "park",
+    "manager_name": "Hardee County",
+    "manager_type": "local",
+    "name": "Hardee Lakes Park",
+    "region": "Florida",
+    "slug": "hardee-lakes-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:3867",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": "Orange",
     "lat": 28.567584,
@@ -34003,6 +34781,42 @@
     "slug": "helen-allan-cruickshank-sanctuary",
     "source": "cfl_hike_planner_routes",
     "source_slug": "cruickshank-sanctuary",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Henderson Beach State Park Trail"
+    ],
+    "county": "Okaloosa",
+    "lat": 30.38626,
+    "lng": -86.45185,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Henderson Beach State Park",
+    "region": "Florida",
+    "slug": "henderson-beach-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00186",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/henderson-beach-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Hickey Creek Mitigation Park Wildlife And Environmental Area Trail"
+    ],
+    "county": "Lee",
+    "lat": 26.69651,
+    "lng": -81.65342,
+    "location_type": "park",
+    "manager_name": "Lee County",
+    "manager_type": "local",
+    "name": "Hickey Creek Mitigation Park",
+    "region": "Florida",
+    "slug": "hickey-creek-mitigation-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:476",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -34260,6 +35074,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Hugh Taylor Birch State Park Trail"
+    ],
+    "county": "Broward",
+    "lat": 26.1389,
+    "lng": -80.10364,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Hugh Taylor Birch State Park",
+    "region": "Florida",
+    "slug": "hugh-taylor-birch-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00039",
+    "source_url": "https://www.floridastateparks.org/HughTaylorBirch",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 28.89564,
@@ -34270,6 +35102,24 @@
     "slug": "hunter-springs-park",
     "source": "cfl_hike_planner_routes",
     "source_slug": "hunter-springs-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Hypoluxo Scrub"
+    ],
+    "county": "Palm Beach",
+    "lat": 26.56496,
+    "lng": -80.05487,
+    "location_type": "area",
+    "manager_name": "Public Land Manager",
+    "manager_type": "local",
+    "name": "Hypoluxo Scrub Natural Area",
+    "region": "Florida",
+    "slug": "hypoluxo-scrub-natural-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:2333",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -34450,6 +35300,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Jelks Preserve Trail"
+    ],
+    "county": "Sarasota",
+    "lat": 27.07612,
+    "lng": -82.32108,
+    "location_type": "preserve",
+    "manager_name": "Sarasota County",
+    "manager_type": "local",
+    "name": "Jelks Preserve",
+    "region": "Florida",
+    "slug": "jelks-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1961",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 30.144334,
@@ -34503,6 +35371,24 @@
     "slug": "john-b-sargeant-conservation-park",
     "source": "cfl_hike_planner_routes",
     "source_slug": "john-b-sargeant-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "John D. Macarthur Beach State Park Trail"
+    ],
+    "county": "Palm Beach",
+    "lat": 26.81472,
+    "lng": -80.04556,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "John D. MacArthur Beach State Park",
+    "region": "Florida",
+    "slug": "john-d-macarthur-beach-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00140",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/john-d-macarthur-beach-state-park",
     "state": "FL"
   },
   {
@@ -34627,6 +35513,24 @@
     "slug": "juniper-springs",
     "source": "cfl_hike_planner_routes",
     "source_slug": "juniper-springs",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Juno Dunes"
+    ],
+    "county": "Palm Beach",
+    "lat": 26.87118,
+    "lng": -80.05592,
+    "location_type": "area",
+    "manager_name": "Public Land Manager",
+    "manager_type": "local",
+    "name": "Juno Dunes Natural Area",
+    "region": "Florida",
+    "slug": "juno-dunes-natural-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:2086",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -34831,6 +35735,22 @@
   },
   {
     "aliases": [],
+    "county": "Lee",
+    "lat": 26.43696,
+    "lng": -81.81615,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Koreshan State Park",
+    "region": "Florida",
+    "slug": "koreshan-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00045",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/koreshan-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
     "county": null,
     "lat": 28.832,
     "lng": -81.1914,
@@ -35019,6 +35939,24 @@
     "slug": "lake-harney-wilderness-area",
     "source": "cfl_hike_planner_routes",
     "source_slug": "lake-harney-wilderness-area",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Lake Jackson Mounds Archaeological State Park Trail"
+    ],
+    "county": "Leon",
+    "lat": 30.5052,
+    "lng": -84.31702,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Lake Jackson Mounds Archaeological State Park",
+    "region": "Florida",
+    "slug": "lake-jackson-mounds-archaeological-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00047",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/lake-jackson-mounds-archaeological-state-park",
     "state": "FL"
   },
   {
@@ -35224,6 +36162,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Lake Manatee State Park Trail"
+    ],
+    "county": "Manatee",
+    "lat": 27.4834,
+    "lng": -82.34216,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Lake Manatee State Park",
+    "region": "Florida",
+    "slug": "lake-manatee-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00088",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/lake-manatee-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 28.140724,
@@ -35303,6 +36259,24 @@
     "slug": "lake-monroe-park",
     "source": "cfl_hike_planner_routes",
     "source_slug": "lake-monroe-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Lake Norris Conservation Area Trail"
+    ],
+    "county": "Lake",
+    "lat": 28.90629,
+    "lng": -81.54476,
+    "location_type": "area",
+    "manager_name": "St. Johns River Water Management District",
+    "manager_type": "district",
+    "name": "Lake Norris Conservation Area",
+    "region": "Florida",
+    "slug": "lake-norris-conservation-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:157",
+    "source_url": "https://www.sjrwmd.com/lands/recreation/lake-norris/",
     "state": "FL"
   },
   {
@@ -35525,6 +36499,42 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Leffis Key Trail"
+    ],
+    "county": "Manatee",
+    "lat": 27.45185,
+    "lng": -82.68983,
+    "location_type": "preserve",
+    "manager_name": "Manatee County",
+    "manager_type": "local",
+    "name": "Leffis Key Preserve",
+    "region": "Florida",
+    "slug": "leffis-key-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1361",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Lemon Bay Preserve Trail"
+    ],
+    "county": "Sarasota",
+    "lat": 27.03367,
+    "lng": -82.41995,
+    "location_type": "preserve",
+    "manager_name": "Sarasota County",
+    "manager_type": "local",
+    "name": "Lemon Bay Preserve",
+    "region": "Florida",
+    "slug": "lemon-bay-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1967",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 28.0752,
@@ -35644,6 +36654,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Little Talbot Island State Park Trail"
+    ],
+    "county": "Duval",
+    "lat": 30.45421,
+    "lng": -81.41941,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Little Talbot Island State Park",
+    "region": "Florida",
+    "slug": "little-talbot-island-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00049",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/little-talbot-island-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": "Orange",
     "lat": 28.687403,
@@ -35686,6 +36714,43 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "60f1905e-f444-425f-9ffc-47eca722e3ec",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Long Branch",
+      "Long Branch Trailhead"
+    ],
+    "county": "Orange",
+    "lat": 28.532236,
+    "lng": -81.098382,
+    "location_type": "preserve",
+    "manager_name": "Orange County",
+    "manager_type": "local",
+    "name": "Long Branch Preserve",
+    "region": "Florida",
+    "slug": "long-branch-preserve-fl",
+    "source": "orange_county_green_place",
+    "source_slug": "LB_Amenities_2023:1",
+    "source_url": "https://www.ocfl.net/Portals/0/Library/Culture-Recreation/ParksModule/docs/Long%20Branch%20Trail%20Map-CERT.pdf",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Long Key State Park Trail"
+    ],
+    "county": "Monroe",
+    "lat": 24.81493,
+    "lng": -80.82017,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Long Key State Park",
+    "region": "Florida",
+    "slug": "long-key-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00050",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/long-key-state-park",
     "state": "FL"
   },
   {
@@ -36109,6 +37174,42 @@
   },
   {
     "aliases": [
+      "Mike Roess Gold Head Branch State Park Trail"
+    ],
+    "county": "Clay",
+    "lat": 29.83889,
+    "lng": -81.94991,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Mike Roess Gold Head Branch State Park",
+    "region": "Florida",
+    "slug": "mike-roess-gold-head-branch-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00032",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/mike-roess-gold-head-branch-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Mill Creek Preserve Trail"
+    ],
+    "county": "Alachua",
+    "lat": 29.87146,
+    "lng": -82.50915,
+    "location_type": "preserve",
+    "manager_name": "Alachua County",
+    "manager_type": "local",
+    "name": "Mill Creek Preserve",
+    "region": "Florida",
+    "slug": "mill-creek-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:831",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Florida Trail, Mills Creek Woodlands",
       "Florida Trail, Mills Creek to Lockwood",
       "Florida Trail Panorama Trailhead",
@@ -36150,6 +37251,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "{1BE78F3C-85E3-438F-B3C0-5545F3F3D3DD}",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Morningside Nature Center Trail"
+    ],
+    "county": "Alachua",
+    "lat": 29.65521,
+    "lng": -82.27466,
+    "location_type": "area",
+    "manager_name": "City Of Gainesville",
+    "manager_type": "local",
+    "name": "Morningside Nature Center",
+    "region": "Florida",
+    "slug": "morningside-nature-center-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:679",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -36416,6 +37535,24 @@
   },
   {
     "aliases": [
+      "O'Leno State Park Trail"
+    ],
+    "county": "Alachua, Columbia",
+    "lat": 29.92102,
+    "lng": -82.58805,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "O'Leno State Park",
+    "region": "Florida",
+    "slug": "oleno-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00060",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/oleno-state-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Oak Hammock Park"
     ],
     "county": "Brevard",
@@ -36497,6 +37634,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "08872a8a-4f44-4896-9809-54427c4e6993",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Ochlockonee River State Park Trail"
+    ],
+    "county": "Wakulla",
+    "lat": 30.0064,
+    "lng": -84.47946,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Ochlockonee River State Park",
+    "region": "Florida",
+    "slug": "ochlockonee-river-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00059",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/ochlockonee-river-state-park",
     "state": "FL"
   },
   {
@@ -36603,6 +37758,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "{0253A259-EF6D-4ADA-A3C9-16F6AC851A08}",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Olustee Battlefield Historic State Park Trail"
+    ],
+    "county": "Baker",
+    "lat": 30.21365,
+    "lng": -82.39461,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Olustee Battlefield Historic State Park",
+    "region": "Florida",
+    "slug": "olustee-battlefield-historic-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00061",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/olustee-battlefield-historic-state-park",
     "state": "FL"
   },
   {
@@ -36816,6 +37989,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Paynes Creek Historic State Park Trail"
+    ],
+    "county": "Hardee",
+    "lat": 27.61778,
+    "lng": -81.81631,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Paynes Creek Historic State Park",
+    "region": "Florida",
+    "slug": "paynes-creek-historic-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00118",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/paynes-creek-historic-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 29.577285,
@@ -37026,6 +38217,24 @@
   },
   {
     "aliases": [
+      "Pine Island Flatwoods Preserve Trail"
+    ],
+    "county": "Lee",
+    "lat": 26.54817,
+    "lng": -82.09806,
+    "location_type": "preserve",
+    "manager_name": "Lee County",
+    "manager_type": "local",
+    "name": "Pine Island Flatwoods Preserve",
+    "region": "Florida",
+    "slug": "pine-island-flatwoods-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:822",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Pine Lilly Preserve"
     ],
     "county": "Osceola",
@@ -37121,6 +38330,22 @@
   },
   {
     "aliases": [],
+    "county": "Highlands",
+    "lat": 27.0506,
+    "lng": -81.39304,
+    "location_type": "area",
+    "manager_name": "Florida Fish And Wildlife Conservation Commission",
+    "manager_type": "state",
+    "name": "Platt Branch Wildlife and Environmental Area",
+    "region": "Florida",
+    "slug": "platt-branch-wildlife-and-environmental-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1422",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
     "county": "Brevard",
     "lat": 28.644433,
     "lng": -80.684619,
@@ -37149,6 +38374,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Ponce De Leon Springs State Park Trail"
+    ],
+    "county": "Holmes, Walton",
+    "lat": 30.71977,
+    "lng": -85.92957,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Ponce de Leon Springs State Park",
+    "region": "Florida",
+    "slug": "ponce-de-leon-springs-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00094",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/ponce-de-leon-springs-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 29.11411,
@@ -37159,6 +38402,24 @@
     "slug": "ponce-preserve",
     "source": "cfl_hike_planner_routes",
     "source_slug": "poncepreserve",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Pondhawk"
+    ],
+    "county": "Palm Beach",
+    "lat": 26.38759,
+    "lng": -80.11877,
+    "location_type": "area",
+    "manager_name": "Public Land Manager",
+    "manager_type": "local",
+    "name": "Pondhawk Natural Area",
+    "region": "Florida",
+    "slug": "pondhawk-natural-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:2090",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -37218,6 +38479,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Pumpkin Hill Creek Preserve State Park Trail"
+    ],
+    "county": "Duval",
+    "lat": 30.47522,
+    "lng": -81.49614,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Pumpkin Hill Creek Preserve State Park",
+    "region": "Florida",
+    "slug": "pumpkin-hill-creek-preserve-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00016",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/pumpkin-hill-creek-preserve-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 27.06128,
@@ -37272,6 +38551,24 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "4383aa70-bf3f-4db4-b62a-7d4fb6dae994",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Ravine Gardens State Park Trail"
+    ],
+    "county": "Putnam",
+    "lat": 29.63531,
+    "lng": -81.64969,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Ravine Gardens State Park",
+    "region": "Florida",
+    "slug": "ravine-gardens-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00085",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/ravine-gardens-state-park",
     "state": "FL"
   },
   {
@@ -37459,6 +38756,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Robinson Preserve Trail"
+    ],
+    "county": "Manatee",
+    "lat": 27.51491,
+    "lng": -82.68169,
+    "location_type": "preserve",
+    "manager_name": "Manatee County",
+    "manager_type": "local",
+    "name": "Robinson Preserve",
+    "region": "Florida",
+    "slug": "robinson-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1980",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": "Lake",
     "lat": 28.804783,
@@ -37537,6 +38852,24 @@
     "slug": "round-lake-park",
     "source": "cfl_hike_planner_routes",
     "source_slug": "round-lake-park",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Royal Palm Beach Pines"
+    ],
+    "county": "Palm Beach",
+    "lat": 26.72484,
+    "lng": -80.24669,
+    "location_type": "area",
+    "manager_name": "Public Land Manager",
+    "manager_type": "local",
+    "name": "Royal Palm Beach Pines Natural Area",
+    "region": "Florida",
+    "slug": "royal-palm-beach-pines-natural-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:2353",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -37650,6 +38983,22 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "{027BE2FE-1F2B-430C-9AB4-C0AA120CDC9E}",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Orange",
+    "lat": 28.77132,
+    "lng": -81.556124,
+    "location_type": "preserve",
+    "manager_name": "Orange County",
+    "manager_type": "local",
+    "name": "Sandhill Preserve",
+    "region": "Florida",
+    "slug": "sandhill-preserve-fl",
+    "source": "orange_county_green_place",
+    "source_slug": "SHP_Amenities_2023:4",
+    "source_url": "https://orangecountyfl.net/Environment/GreenPLACE/Discover.aspx",
     "state": "FL"
   },
   {
@@ -37848,6 +39197,24 @@
     "slug": "scottsmoor-flatwoods-sanctuary",
     "source": "cfl_hike_planner_routes",
     "source_slug": "scottsmoor-flatwoods",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Seabranch Preserve State Park Trail"
+    ],
+    "county": "Martin",
+    "lat": 27.13503,
+    "lng": -80.16487,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Seabranch Preserve State Park",
+    "region": "Florida",
+    "slug": "seabranch-preserve-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00230",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/seabranch-preserve-state-park",
     "state": "FL"
   },
   {
@@ -38118,6 +39485,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Six Mile Cypress Slough Preserve Park"
+    ],
+    "county": "Lee",
+    "lat": 26.57396,
+    "lng": -81.82373,
+    "location_type": "preserve",
+    "manager_name": "Lee County",
+    "manager_type": "local",
+    "name": "Six Mile Cypress Slough Preserve",
+    "region": "Florida",
+    "slug": "six-mile-cypress-slough-preserve-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:3224",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 27.71939,
@@ -38199,6 +39584,22 @@
   },
   {
     "aliases": [],
+    "county": "Escambia",
+    "lat": 30.3931,
+    "lng": -87.29156,
+    "location_type": "trail",
+    "manager_name": "Escambia County",
+    "manager_type": "local",
+    "name": "Southwest Greenway Nature Trail",
+    "region": "Florida",
+    "slug": "southwest-greenway-nature-trail-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:689",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
     "county": "Orange",
     "lat": 28.353333,
     "lng": -81.210917,
@@ -38242,6 +39643,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Saint Andrews State Park Trail"
+    ],
+    "county": "Bay",
+    "lat": 30.12894,
+    "lng": -85.72859,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "St. Andrews State Park",
+    "region": "Florida",
+    "slug": "st-andrews-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00067",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/st-andrews-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": "Volusia",
     "lat": 29.01271,
@@ -38268,6 +39687,24 @@
     "source": "usgs_pad_us",
     "source_slug": "253858",
     "source_url": "https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-overview",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Saint Marks National Wildlife Refuge Trail"
+    ],
+    "county": "Jefferson, Wakulla",
+    "lat": 30.12266,
+    "lng": -84.07088,
+    "location_type": "area",
+    "manager_name": "U.S. Fish and Wildlife Service",
+    "manager_type": "federal",
+    "name": "St. Marks National Wildlife Refuge",
+    "region": "Florida",
+    "slug": "st-marks-national-wildlife-refuge-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:516",
+    "source_url": "https://www.fws.gov/refuge/st-marks/visit-us",
     "state": "FL"
   },
   {
@@ -38671,6 +40108,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "T H Stone Memorial Saint Joseph Peninsula State Park Trail"
+    ],
+    "county": "Gulf",
+    "lat": 29.83616,
+    "lng": -85.41089,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "T.H. Stone Memorial St. Joseph Peninsula State Park",
+    "region": "Florida",
+    "slug": "t-h-stone-memorial-st-joseph-peninsula-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00069",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/t-h-stone-memorial-st-joseph-peninsula-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 30.4286,
@@ -38696,6 +40151,22 @@
     "source": "usgs_national_digital_trails",
     "source_slug": "24457c33-21a3-4b82-a363-53795ea22eaa",
     "source_url": "https://www.usgs.gov/national-digital-trails/usgs-trails-explorer",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Escambia",
+    "lat": 30.37214,
+    "lng": -87.40802,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Tarkiln Bayou Preserve State Park",
+    "region": "Florida",
+    "slug": "tarkiln-bayou-preserve-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00299",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/tarkiln-bayou-preserve-state-park",
     "state": "FL"
   },
   {
@@ -38754,6 +40225,22 @@
     "slug": "tenoroc",
     "source": "cfl_hike_planner_routes",
     "source_slug": "tenoroc",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Polk",
+    "lat": 28.07867,
+    "lng": -81.88462,
+    "location_type": "area",
+    "manager_name": "Florida Fish And Wildlife Conservation Commission",
+    "manager_type": "state",
+    "name": "Tenoroc Public Use Area",
+    "region": "Florida",
+    "slug": "tenoroc-public-use-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1953",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -38830,6 +40317,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Three Rivers State Park Trail"
+    ],
+    "county": "Jackson",
+    "lat": 30.74632,
+    "lng": -84.92749,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Three Rivers State Park",
+    "region": "Florida",
+    "slug": "three-rivers-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00075",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/three-rivers-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": "Orange",
     "lat": 28.442688,
@@ -38888,6 +40393,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Tillie K Fowler Regional Park Trail"
+    ],
+    "county": "Duval",
+    "lat": 30.23644,
+    "lng": -81.70388,
+    "location_type": "park",
+    "manager_name": "City Of Jacksonville",
+    "manager_type": "local",
+    "name": "Tillie K. Fowler Regional Park",
+    "region": "Florida",
+    "slug": "tillie-k-fowler-regional-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1495",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 30.34939,
@@ -38940,6 +40463,24 @@
     "slug": "tomoka-woodham-woods-trail",
     "source": "cfl_hike_planner_routes",
     "source_slug": "woodham-woods-trail",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Topsail Hill Preserve State Park Trail"
+    ],
+    "county": "Walton",
+    "lat": 30.37376,
+    "lng": -86.29369,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Topsail Hill Preserve State Park",
+    "region": "Florida",
+    "slug": "topsail-hill-preserve-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00250",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/topsail-hill-preserve-state-park",
     "state": "FL"
   },
   {
@@ -38998,6 +40539,24 @@
     "slug": "tosohatchee-yellow-loop",
     "source": "cfl_hike_planner_routes",
     "source_slug": "tosohatchee-yellow-loop",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Tradewinds Regional Park Trail"
+    ],
+    "county": "Broward",
+    "lat": 26.26198,
+    "lng": -80.17808,
+    "location_type": "park",
+    "manager_name": "Public Land Manager",
+    "manager_type": "local",
+    "name": "Tradewinds Park",
+    "region": "Florida",
+    "slug": "tradewinds-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:56",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {
@@ -39161,6 +40720,22 @@
     "source": "usgs_pad_us",
     "source_slug": "18292",
     "source_url": "https://www.usgs.gov/programs/gap-analysis-project/science/pad-us-data-overview",
+    "state": "FL"
+  },
+  {
+    "aliases": [],
+    "county": "Orange",
+    "lat": 28.601823,
+    "lng": -81.194516,
+    "location_type": "area",
+    "manager_name": "University of Central Florida",
+    "manager_type": "university",
+    "name": "UCF Arboretum",
+    "region": "Florida",
+    "slug": "ucf-arboretum-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:3837",
+    "source_url": "https://arboretum.ucf.edu/about/visit-us/",
     "state": "FL"
   },
   {
@@ -39426,6 +41001,24 @@
   },
   {
     "aliases": [
+      "Weldon B Lewis Park Trail"
+    ],
+    "county": "St. Lucie",
+    "lat": 27.37939,
+    "lng": -80.3293,
+    "location_type": "park",
+    "manager_name": "Saint Lucie County",
+    "manager_type": "local",
+    "name": "Weldon B. Lewis Park",
+    "region": "Florida",
+    "slug": "weldon-b-lewis-park-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:1",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
       "Werner-Boyce Salt Springs Trail"
     ],
     "county": null,
@@ -39437,6 +41030,24 @@
     "slug": "werner-boyce-salt-springs-state-park",
     "source": "cfl_hike_planner_places",
     "source_slug": "werner-boyce-springs-trail-place",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Wes Skiles Peacock Springs State Park Trail"
+    ],
+    "county": "Suwannee",
+    "lat": 30.12447,
+    "lng": -83.13316,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Wes Skiles Peacock Springs State Park",
+    "region": "Florida",
+    "slug": "wes-skiles-peacock-springs-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00215",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/wes-skiles-peacock-springs-state-park",
     "state": "FL"
   },
   {
@@ -39537,6 +41148,24 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Windley Key Fossil Reef Geological State Park Trail"
+    ],
+    "county": "Monroe",
+    "lat": 24.95178,
+    "lng": -80.59215,
+    "location_type": "park",
+    "manager_name": "Florida Park Service",
+    "manager_type": "state",
+    "name": "Windley Key Fossil Reef Geological State Park",
+    "region": "Florida",
+    "slug": "windley-key-fossil-reef-geological-state-park-fl",
+    "source": "florida_park_inventory",
+    "source_slug": "park:S00206",
+    "source_url": "https://www.floridastateparks.org/parks-and-trails/windley-key-fossil-reef-geological-state-park",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": "Orange",
     "lat": 28.59389,
@@ -39624,6 +41253,42 @@
     "state": "FL"
   },
   {
+    "aliases": [
+      "Withlacoochee - Citrus Tract"
+    ],
+    "county": "Citrus",
+    "lat": 28.79386,
+    "lng": -82.41757,
+    "location_type": "forest",
+    "manager_name": "Florida Forest Service",
+    "manager_type": "state",
+    "name": "Withlacoochee State Forest - Citrus Tract",
+    "region": "Florida",
+    "slug": "withlacoochee-state-forest-citrus-tract-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:3164",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Withlacoochee - Croom Tract"
+    ],
+    "county": "Hernando",
+    "lat": 28.60628,
+    "lng": -82.29304,
+    "location_type": "forest",
+    "manager_name": "Florida Forest Service",
+    "manager_type": "state",
+    "name": "Withlacoochee State Forest - Croom Tract",
+    "region": "Florida",
+    "slug": "withlacoochee-state-forest-croom-tract-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:2967",
+    "source_url": "https://myfwc.com/recreation/cooperative/croom/",
+    "state": "FL"
+  },
+  {
     "aliases": [],
     "county": null,
     "lat": 29.005735,
@@ -39698,6 +41363,24 @@
     "slug": "wuesthoff-park",
     "source": "cfl_hike_planner_places",
     "source_slug": "wuesthoff-trail-place",
+    "state": "FL"
+  },
+  {
+    "aliases": [
+      "Yamato Scrub"
+    ],
+    "county": "Palm Beach",
+    "lat": 26.40446,
+    "lng": -80.09153,
+    "location_type": "area",
+    "manager_name": "Public Land Manager",
+    "manager_type": "local",
+    "name": "Yamato Scrub Natural Area",
+    "region": "Florida",
+    "slug": "yamato-scrub-natural-area-fl",
+    "source": "florida_ogt_hiking_inventory",
+    "source_slug": "existing-trails:3675",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
     "state": "FL"
   },
   {

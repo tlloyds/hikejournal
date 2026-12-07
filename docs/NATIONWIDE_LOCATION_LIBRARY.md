@@ -122,3 +122,30 @@ python3 scripts/build_nationwide_hike_locations.py \
   --output data/hike_locations_seed_public.json \
   --coverage-output data/hike_location_coverage_public.json
 ```
+
+## Florida data refresh, December 2026
+
+The Florida pack gained 95 public hiking places touching 46 counties without
+removing, renaming, or overwriting any existing place. East Orange County's
+**Long Branch Preserve** uses Orange County's mapped trailhead at 710 S. County
+Road 13. It is not the identically named trail in Big Shoals State Park. Sandhill
+Preserve, Eagles Roost Preserve and the UCF Arboretum are other local additions.
+
+[Florida Hikes](https://floridahikes.com/find-a-trail/) and its Green PLACE
+coverage informed discovery only. The checked-in names and locations were
+verified against [Orange County's Green PLACE public maps](https://orangecountyfl.net/Environment/GreenPLACE/Discover.aspx),
+the [FDEP Office of Greenways and Trails inventory](https://floridadep.gov/parks/ogt/content/online-trail-guide),
+park listings, and land-manager references. The pass compared existing slugs,
+names, aliases, and nearby name variants against the live Florida pack,
+prioritized distinct destinations over individual loops, and excluded roadwalks
+and private or unclear access. No new third-party descriptions, routes, photos,
+or coordinates were copied. This does not resolve the legacy layer's license.
+
+Mapped trailhead points are preferred when published. State inventory points
+are approximate place-tagging references on documented hiking routes, not
+directions to a gate or current access notices. Temporary closures, fees,
+hunting dates and permits are governed by the property manager.
+
+An additive seed-only refresh can be imported with conflict-ignore by slug so
+existing IDs, personal places and hike assignments stay intact. No schema,
+API contract, or mobile package change is required.

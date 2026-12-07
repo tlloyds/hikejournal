@@ -53,3 +53,32 @@ def test_historical_florida_layer_is_retained_until_license_decision():
 
     assert len(historical) == 446
     assert {item.get("state") for item in historical} == {"FL"}
+
+
+def test_florida_refresh_has_independent_public_source_and_deduped_names():
+    sources = {"orange_county_green_place", "florida_ogt_hiking_inventory", "florida_park_inventory"}
+    delta = [row for row in SEED if row["source"] in sources]
+    assert len(delta) >= 95
+    assert all(row["state"] == "FL" for row in delta)
+    from hike_journal.domain.locations import normalize_location_text
+
+    added_keys = {normalize_location_text(row["name"]) for row in delta}
+    assert len(added_keys) == len(delta)
+    legacy_keys = {
+        normalize_location_text(label)
+        for row in SEED if row["state"] == "FL" and row["source"] not in sources
+        for label in [row["name"], *row.get("aliases", [])]
+    }
+    assert not (added_keys & legacy_keys)
+    for row in delta:
+        assert row["source_url"].startswith("https://")
+        assert row["source_slug"]
+        assert 24.4 <= row["lat"] <= 31.1
+        assert -87.7 <= row["lng"] <= -79.8
+    branch = next(row for row in delta if row["slug"] == "long-branch-preserve-fl")
+    assert branch["county"] == "Orange"
+    assert branch["source"] == "orange_county_green_place"
+    assert "Long Branch" in branch["aliases"]
+    assert abs(branch["lat"] - 28.53224) < .0001
+    assert abs(branch["lng"] - -81.09838) < .0001
+    assert any(row["slug"] == "big-shoals-state-park-fl" for row in delta)

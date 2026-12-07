@@ -71,11 +71,14 @@
       "sources": {
         "cfl_hike_planner_places": 8,
         "cfl_hike_planner_routes": 438,
+        "florida_ogt_hiking_inventory": 46,
+        "florida_park_inventory": 46,
         "manual_curated": 5,
+        "orange_county_green_place": 3,
         "usgs_national_digital_trails": 173,
         "usgs_pad_us": 65
       },
-      "total": 689
+      "total": 784
     },
     "GA": {
       "non_federal_public_lands": 75,
@@ -406,5 +409,5 @@
       "total": 250
     }
   },
-  "total_locations": 12647
+  "total_locations": 12742
 }

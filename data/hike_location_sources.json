@@ -1,9 +1,9 @@
 {
   "cfl_hike_planner_places": {
+    "attribution_requirement": "confirm_with_publisher",
     "coverage": [
       "FL"
     ],
-    "attribution_requirement": "confirm_with_publisher",
     "fields_used": [
       "name",
       "representative_coordinate"
@@ -16,10 +16,10 @@
     "update_cadence": "paused_pending_permission"
   },
   "cfl_hike_planner_routes": {
+    "attribution_requirement": "confirm_with_publisher",
     "coverage": [
       "FL"
     ],
-    "attribution_requirement": "confirm_with_publisher",
     "fields_used": [
       "name",
       "representative_coordinate"
@@ -31,9 +31,67 @@
     "source_url": "https://floridahikes.com/",
     "update_cadence": "paused_pending_permission"
   },
+  "florida_ogt_hiking_inventory": {
+    "attribution_requirement": "retain_source_url_and_credit",
+    "coverage": [
+      "FL"
+    ],
+    "dataset_url": "https://services1.arcgis.com/O1JpcwDW8sjYuddV/ArcGIS/rest/services/EXISTING_TRAILS/FeatureServer/0",
+    "fields_used": [
+      "place_name",
+      "county",
+      "public_hiking_designation",
+      "representative_coordinate",
+      "source_identifier"
+    ],
+    "license_status": "public_agency_facts_only_no_route_geometry_or_editorial_material",
+    "publisher": "Florida Department of Environmental Protection Office of Greenways and Trails and University of Florida GeoPlan Center",
+    "retrieved_at": "2026-12-06",
+    "role": "state_public_hiking_inventory_for_approximate_place_tagging_not_navigation",
+    "source_url": "https://floridadep.gov/parks/ogt/content/online-trail-guide",
+    "update_cadence": "manual_evidence_review"
+  },
+  "florida_park_inventory": {
+    "attribution_requirement": "retain_source_url_and_credit",
+    "coverage": [
+      "FL"
+    ],
+    "fields_used": [
+      "place_name",
+      "county",
+      "public_hiking_designation",
+      "representative_coordinate",
+      "source_identifier"
+    ],
+    "license_status": "public_agency_facts_only_no_route_geometry_or_editorial_material",
+    "publisher": "Florida Department of Environmental Protection, Florida Park Service",
+    "retrieved_at": "2026-12-06",
+    "role": "public_park_records_cross_checked_with_hiking_inventory_or_official_hiking_page",
+    "source_url": "https://floridadep.gov/parks/park-mapping-databases",
+    "update_cadence": "manual_evidence_review"
+  },
+  "orange_county_green_place": {
+    "attribution_requirement": "retain_source_url_and_credit",
+    "coverage": [
+      "FL"
+    ],
+    "fields_used": [
+      "place_name",
+      "county",
+      "public_hiking_designation",
+      "representative_coordinate",
+      "source_identifier"
+    ],
+    "license_status": "public_agency_facts_only_no_route_geometry_or_editorial_material",
+    "publisher": "Orange County Environmental Protection Division",
+    "retrieved_at": "2026-12-06",
+    "role": "county_published_trailhead_points",
+    "source_url": "https://orangecountyfl.net/Environment/GreenPLACE/Discover.aspx",
+    "update_cadence": "manual_evidence_review"
+  },
   "usgs_national_digital_trails": {
-    "coverage": "all_50_states",
     "attribution_requirement": "source_disclosure",
+    "coverage": "all_50_states",
     "fields_used": [
       "name",
       "alternate_name",
@@ -51,8 +109,8 @@
     "update_cadence": "before_each_release"
   },
   "usgs_pad_us": {
-    "coverage": "all_50_states",
     "attribution_requirement": "source_disclosure",
+    "coverage": "all_50_states",
     "fields_used": [
       "unit_name",
       "public_access",
