@@ -26,6 +26,46 @@ class CelebrationsTest {
     }
 
     @Test
+    fun `single fresh recommendation celebrates before confirmation and skips known species`() {
+        val item = reviewItem("one", 1, "New fern", "Plantae")
+        val reveal = checkNotNull(item.singleIdentificationReveal())
+        val sameResult = checkNotNull(item.copy(observationId = "different").singleIdentificationReveal())
+
+        assertEquals(reveal.id, sameResult.id)
+        assertEquals("A possible new species", buildIdentificationCelebration(reveal, emptyList())?.title)
+        val nowKnown = listOf(species(1, "Known fern", "Plantae"))
+        assertNull(buildIdentificationCelebration(reveal, nowKnown))
+        assertEquals(
+            "A possible new species",
+            buildIdentificationCelebration(reveal.withKnownSpecies(emptySet()), nowKnown)?.title,
+        )
+        assertNull(item.copy(candidates = emptyList()).singleIdentificationReveal())
+    }
+
+    @Test
+    fun `completed chunks preserve result snapshots across reload and dedupe across chunks`() {
+        val first = reviewItem("one", 1, "New fern", "Plantae")
+        val duplicate = reviewItem("two", 1, "New fern", "Plantae")
+        val second = reviewItem("three", 2, "New jay", "Aves")
+        val partial = SpeciesReviewBatchCheckpoint().withCompletedChunk(batchStatus(first))
+        val restored = partial.copy(
+            suggestions = org.json.JSONArray(partial.suggestions.toSuggestionJson().toString())
+                .identificationSuggestions(),
+        )
+        val checkpoint = restored.withCompletedChunk(batchStatus(duplicate, second))
+        val original = checkpoint.toReveal("request-1").withKnownSpecies(emptySet())
+
+        val decoded = IdentificationReveal.decode(original.id, original.encode())
+        val celebration = buildIdentificationCelebration(decoded, listOf(species(1, "Now accepted", "Plantae")))
+
+        assertEquals(original, decoded)
+        assertEquals("batch:request-1", decoded.id)
+        assertEquals(3, decoded.processedCount)
+        assertEquals("2 possible new species", celebration?.title)
+        assertEquals(listOf(first.photo.url, second.photo.url), celebration?.imageUrls)
+    }
+
+    @Test
     fun `twenty fifth species unlocks field guide badge`() {
         val existing = List(24) { index -> species(index.toLong(), "Plant $index", "Plantae") }
         val celebration = buildConfirmedSpeciesCelebration(

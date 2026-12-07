@@ -21,6 +21,11 @@ import androidx.work.WorkerParameters
 import androidx.work.ListenableWorker.Result
 import com.hikejournal.app.MainActivity
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import java.io.IOException
 import java.util.UUID
@@ -29,6 +34,8 @@ import java.util.concurrent.TimeUnit
 internal data class SpeciesReviewBatchRequest(
     val requestId: String,
     val groups: List<List<String>>,
+    val revealOwner: String? = null,
+    val knownAtRequest: Set<String>? = null,
 )
 
 internal data class SpeciesReviewBatchCheckpoint(
@@ -37,6 +44,7 @@ internal data class SpeciesReviewBatchCheckpoint(
     val groupedCount: Int = 0,
     val individualCount: Int = 0,
     val warning: String? = null,
+    val suggestions: List<IdentificationSuggestion> = emptyList(),
 )
 
 /**
@@ -72,10 +80,13 @@ object SpeciesReviewBatchWork {
     private const val GroupedCountKey = "grouped_count"
     private const val IndividualCountKey = "individual_count"
     private const val WarningKey = "warning"
+    private const val RevealOwnerKey = "reveal_owner"
+    private const val SuggestionsKey = "top_suggestions"
+    private const val BaselineKey = "known_at_request"
     private const val NotificationChannelId = "species-review-batch"
     private const val NotificationId = 4102
 
-    fun enqueue(context: Context, groups: List<List<String>>): UUID {
+    internal fun enqueue(context: Context, groups: List<List<String>>, knownAtRequest: Set<String>? = null): UUID {
         require(groups.isNotEmpty()) { "Choose at least one species review group." }
         require(groups.all { it.size in 1..GROUPED_ID_MAX_PHOTOS }) {
             "Each species review group must contain between 1 and $GROUPED_ID_MAX_PHOTOS photos."
@@ -87,12 +98,15 @@ object SpeciesReviewBatchWork {
         val requestJson = JSONArray().apply {
             groups.forEach { put(JSONArray(it)) }
         }.toString()
+        val revealOwner = identificationRevealOwner(HikeJournalRepository(context.applicationContext))
         val requestSaved = synchronized(this) {
             context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
                 .edit()
                 .clear()
                 .putString(RequestIdKey, requestId)
                 .putString(GroupsKey, requestJson)
+                .putString(RevealOwnerKey, revealOwner)
+                .putString(BaselineKey, knownAtRequest?.let { JSONArray(it).toString() })
                 .commit()
         }
         check(requestSaved) { "HikeJournal could not save the species review batch." }
@@ -123,7 +137,10 @@ object SpeciesReviewBatchWork {
                 .filter(String::isNotBlank)
         }.filter(List<String>::isNotEmpty)
         if (groups.isEmpty()) return null
-        return SpeciesReviewBatchRequest(requestId, groups)
+        return SpeciesReviewBatchRequest(
+            requestId, groups, preferences.getString(RevealOwnerKey, null),
+            preferences.getString(BaselineKey, null)?.let { runCatching { JSONArray(it).stringSet() }.getOrNull() },
+        )
     }
 
     internal fun loadCheckpoint(context: Context, requestId: String): SpeciesReviewBatchCheckpoint? {
@@ -135,8 +152,22 @@ object SpeciesReviewBatchWork {
             groupedCount = preferences.getInt(GroupedCountKey, 0).coerceAtLeast(0),
             individualCount = preferences.getInt(IndividualCountKey, 0).coerceAtLeast(0),
             warning = preferences.getString(WarningKey, null)?.takeIf(String::isNotBlank),
+            suggestions = preferences.getString(SuggestionsKey, null)
+                ?.let { runCatching { JSONArray(it).identificationSuggestions() }.getOrNull() }
+                .orEmpty(),
         )
     }
+
+    internal suspend fun saveBaseline(context: Context, requestId: String, known: Set<String>): Unit =
+        withContext(Dispatchers.IO) {
+            synchronized(this@SpeciesReviewBatchWork) {
+                val preferences = context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
+                if (preferences.getString(RequestIdKey, null) == requestId) {
+                    preferences.edit().putString(BaselineKey, JSONArray(known).toString()).commit()
+                }
+                Unit
+            }
+        }
 
     internal fun loadJobId(context: Context, requestId: String): String? {
         val preferences = context.getSharedPreferences(PreferencesName, Context.MODE_PRIVATE)
@@ -163,20 +194,15 @@ object SpeciesReviewBatchWork {
         ) {
             return@synchronized null
         }
-        val checkpoint = SpeciesReviewBatchCheckpoint(
-            chunkIndex = chunkIndex + 1,
-            processedCount = preferences.getInt(ProcessedCountKey, 0) + status.processedCount,
-            groupedCount = preferences.getInt(GroupedCountKey, 0) + status.groupedCount,
-            individualCount = preferences.getInt(IndividualCountKey, 0) + status.individualCount,
-            warning = preferences.getString(WarningKey, null)?.takeIf(String::isNotBlank)
-                ?: status.warnings.firstOrNull(),
-        )
+        val previous = loadCheckpoint(context, requestId) ?: return@synchronized null
+        val checkpoint = previous.withCompletedChunk(status)
         val saved = preferences.edit()
             .putInt(ChunkIndexKey, checkpoint.chunkIndex)
             .putInt(ProcessedCountKey, checkpoint.processedCount)
             .putInt(GroupedCountKey, checkpoint.groupedCount)
             .putInt(IndividualCountKey, checkpoint.individualCount)
             .putString(WarningKey, checkpoint.warning)
+            .putString(SuggestionsKey, checkpoint.suggestions.toSuggestionJson().toString())
             .remove(JobIdKey)
             .commit()
         checkpoint.takeIf { saved }
@@ -287,9 +313,14 @@ class SpeciesReviewBatchWorker(
 ) : CoroutineWorker(context, parameters) {
     private val appContext = applicationContext
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = coroutineScope { runBatch() }
+
+    private suspend fun kotlinx.coroutines.CoroutineScope.runBatch(): Result {
         val request = SpeciesReviewBatchWork.loadRequest(appContext)
             ?: return Result.failure()
+        val repository = HikeJournalRepository(appContext)
+        val owner = identificationRevealOwner(repository) ?: return Result.retry()
+        if (request.revealOwner != null && request.revealOwner != owner) return Result.failure()
         val chunks = chunkReviewBatchGroups(request.groups)
         var checkpoint = SpeciesReviewBatchWork.loadCheckpoint(appContext, request.requestId)
             ?: return Result.failure()
@@ -299,15 +330,21 @@ class SpeciesReviewBatchWorker(
             checkpoint,
             state = if (checkpoint.chunkIndex == chunks.size) "completed" else "queued",
         )
-        publish(status)
-
+        val fallbackBaseline = if (request.knownAtRequest == null) async {
+            withTimeoutOrNull(5_000L) {
+                repository.captureIdentificationBaseline()?.also {
+                    SpeciesReviewBatchWork.saveBaseline(appContext, request.requestId, it)
+                }
+            }
+        } else null
         return try {
+            if (checkpoint.chunkIndex < chunks.size) publish(status)
             while (checkpoint.chunkIndex < chunks.size) {
                 val chunkIndex = checkpoint.chunkIndex
                 val chunk = chunks[chunkIndex]
                 val storedJobId = SpeciesReviewBatchWork.loadJobId(appContext, request.requestId)
                 var chunkStatus = if (storedJobId == null) {
-                    repository().startReviewBatch(
+                    repository.startReviewBatch(
                         chunk,
                         SpeciesReviewBatchWork.chunkRequestId(request.requestId, chunkIndex),
                     ).also { started ->
@@ -316,7 +353,7 @@ class SpeciesReviewBatchWorker(
                         }
                     }
                 } else {
-                    repository().getReviewBatchStatus(storedJobId)
+                    repository.getReviewBatchStatus(storedJobId)
                 }
                 status = SpeciesReviewBatchWork.aggregateStatus(request, checkpoint, chunkStatus)
                 publish(status)
@@ -326,7 +363,7 @@ class SpeciesReviewBatchWorker(
                     if (isStopped) return Result.retry()
                     delay(1_500)
                     chunkStatus = try {
-                        repository().getReviewBatchStatus(chunkStatus.jobId)
+                        repository.getReviewBatchStatus(chunkStatus.jobId)
                     } catch (error: IOException) {
                         statusCheckFailures += 1
                         if (statusCheckFailures >= 3) throw error
@@ -356,7 +393,17 @@ class SpeciesReviewBatchWorker(
                 } else {
                     SpeciesReviewBatchWork.emptyStatus(request, checkpoint, state = "running")
                 }
-                publish(status)
+                if (checkpoint.chunkIndex < chunks.size) publish(status)
+            }
+            // Persist before marking the WorkManager job complete. A process death during
+            // delivery will replay this same request ID, never create a second reveal.
+            if (checkpoint.processedCount > 0 && identificationRevealOwner(repository) == owner) {
+                val saved = IdentificationRevealInbox(appContext).record(
+                    owner,
+                    checkpoint.toReveal(request.requestId)
+                        .withKnownSpecies(request.knownAtRequest ?: fallbackBaseline?.await()),
+                )
+                if (!saved) return Result.retry()
             }
             Result.success(SpeciesReviewBatchWork.statusData(status))
         } catch (error: ApiException) {
@@ -370,6 +417,8 @@ class SpeciesReviewBatchWorker(
             }
         } catch (error: IOException) {
             Result.retry()
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
         } catch (error: Exception) {
             val failed = status.copy(
                 state = "failed",
@@ -377,10 +426,10 @@ class SpeciesReviewBatchWorker(
             )
             publish(failed)
             Result.failure(SpeciesReviewBatchWork.failureData(failed))
+        } finally {
+            fallbackBaseline?.cancel()
         }
     }
-
-    private fun repository(): HikeJournalRepository = HikeJournalRepository(appContext)
 
     private suspend fun publish(status: ReviewBatchStatus) {
         setProgress(SpeciesReviewBatchWork.statusData(status))

@@ -46,6 +46,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -91,6 +92,7 @@ private const val QUEUED_PHOTO_JPEG_QUALITY = 86
 private const val MAX_PARALLEL_PHOTO_UPLOADS = 2
 private const val LONG_RUNNING_PHOTO_UPLOAD_THRESHOLD = 10
 private val fieldSyncMutex = Mutex()
+private val activePhotoTransfer = MutableStateFlow(false)
 internal val journalCacheMutex = Mutex()
 
 internal fun shouldPromoteFieldSyncToForeground(
@@ -363,7 +365,8 @@ class FieldOperationQueue(private val context: Context) {
     val status: Flow<SyncStatus> = combine(
         dao.observeAll(),
         networkMonitor.connected,
-    ) { operations, connected ->
+        activePhotoTransfer,
+    ) { operations, connected, uploadingPhotos ->
         SyncStatus(
             pendingCount = operations.count { it.state == "queued" },
             syncingCount = operations.count { it.state == "syncing" },
@@ -390,6 +393,7 @@ class FieldOperationQueue(private val context: Context) {
             pendingPhotoCount = operations.count {
                 it.kind == OperationKind.UploadPhoto && it.state == "queued"
             },
+            uploadingPhotos = uploadingPhotos,
             syncingPhotoCount = operations.count {
                 it.kind == OperationKind.UploadPhoto && it.state == "syncing"
             },
@@ -1781,6 +1785,17 @@ class FieldSyncEngine(private val context: Context) {
         prioritizedPhotoId: String? = null,
         onProgress: suspend (FieldSyncProgress) -> Unit = {},
     ): Boolean = fieldSyncMutex.withLock {
+        try {
+            drainLocked(prioritizedPhotoId, onProgress)
+        } finally {
+            activePhotoTransfer.value = false
+        }
+    }
+
+    private suspend fun drainLocked(
+        prioritizedPhotoId: String?,
+        onProgress: suspend (FieldSyncProgress) -> Unit,
+    ): Boolean {
         var shouldRetry = false
         var completedPhotoCount = 0
         var completedReviewCount = 0
@@ -1815,6 +1830,7 @@ class FieldSyncEngine(private val context: Context) {
             val operations = dao.listAll()
             val batch = selectNextSyncBatch(operations, prioritizedPhotoId)
             if (batch.isEmpty()) break
+            activePhotoTransfer.value = batch.any { it.kind == OperationKind.UploadPhoto }
             batch.forEach { operation ->
                 dao.updateState(
                     operation.id,
@@ -1903,7 +1919,7 @@ class FieldSyncEngine(private val context: Context) {
         if (!shouldRetry && dao.listAll().none { it.state == "queued" || it.state == "syncing" }) {
             preferences.edit().putLong("last_synced_at", System.currentTimeMillis()).apply()
         }
-        shouldRetry
+        return shouldRetry
     }
 
     /** Persist the deletion intent before touching the network so a crash or lost
@@ -2182,14 +2198,25 @@ class FieldSyncWorker(context: Context, parameters: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result {
         val engine = FieldSyncEngine(applicationContext)
         var foregroundTransfer = false
+        var foregroundUnavailable = false
         val shouldRetry = engine.drain { progress ->
-            if (shouldPromoteFieldSyncToForeground(
+            if (!foregroundUnavailable && !PhotoTransferService.running &&
+                (foregroundTransfer || shouldPromoteFieldSyncToForeground(
                     progress.totalPhotoCount, progress.totalReviewCount, progress.hasLargeVideo,
-                )
+                ))
             ) {
-                foregroundTransfer = true
+                try {
+                    setForeground(createForegroundInfo(progress))
+                    foregroundTransfer = true
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (notAllowed: IllegalStateException) {
+                    // A deferred retry can run without permission to start a foreground service.
+                    // Do not fail the durable queue just because promotion was denied.
+                    android.util.Log.w("HikeJournalFieldSync", "Background transfer promotion denied", notAllowed)
+                    foregroundUnavailable = true
+                }
             }
-            if (foregroundTransfer) setForeground(createForegroundInfo(progress))
         }
         return if (shouldRetry) Result.retry() else Result.success()
     }
@@ -2264,7 +2291,7 @@ class FieldSyncWorker(context: Context, parameters: WorkerParameters) : Coroutin
 }
 
 object SyncScheduler {
-    private const val WorkName = "hikejournal-field-sync"
+    internal const val WorkName = "hikejournal-field-sync"
 
     fun schedule(context: Context) {
         val constraints = Constraints.Builder()
@@ -2278,7 +2305,7 @@ object SyncScheduler {
     }
 }
 
-private class NetworkMonitor(context: Context) {
+internal class NetworkMonitor(context: Context) {
     private val manager = context.getSystemService(ConnectivityManager::class.java)
 
     val connected: Flow<Boolean> = callbackFlow {

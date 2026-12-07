@@ -1123,13 +1123,6 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
         }
     }
 
-    state.celebration?.let { celebration ->
-        FieldCelebrationDialog(
-            celebration = celebration,
-            onDismiss = viewModel::dismissCelebration,
-        )
-    }
-
     comparisonBaseHike?.takeIf { state.hikeComparison == null && !state.isLongitudinalLoading }?.let { base ->
         HikeComparisonPickerDialog(
             base = base,
@@ -1491,6 +1484,15 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
             onRetry = viewModel::retrySyncAttention,
             onDiscard = viewModel::discardSyncAttention,
             onDismiss = { syncAttentionOpen = false },
+        )
+    }
+
+    // Keep the reveal above the photo's direct ID review dialog when both open
+    // together. Dismissing the reveal returns straight to the suggestion.
+    state.celebration?.let { celebration ->
+        FieldCelebrationDialog(
+            celebration = celebration,
+            onDismiss = viewModel::dismissCelebration,
         )
     }
 }
@@ -2013,9 +2015,9 @@ private fun SyncStrip(
             Text(
                 when {
                     status.needsAttentionCount > 0 -> "${status.needsAttentionCount} change${if (status.needsAttentionCount == 1) "" else "s"} ${if (status.needsAttentionCount == 1) "needs" else "need"} attention"
-                    status.syncingPhotoCount > 0 -> "Uploading photos · $remainingPhotos remaining"
-                    syncing || status.syncingCount > 0 -> "Syncing field notes…"
-                    status.pendingPhotoCount > 0 && status.connected -> "$remainingPhotos photo${if (remainingPhotos == 1) "" else "s"} ready to upload"
+                    status.uploadingPhotos && status.connected && remainingPhotos > 0 -> "Uploading photos · $remainingPhotos remaining"
+                    remainingPhotos > 0 && status.connected -> "$remainingPhotos photo${if (remainingPhotos == 1) "" else "s"} queued"
+                    syncing || (status.syncingCount > 0 && status.connected) -> "Syncing field notes…"
                     queued > 0 && !status.connected -> "Offline · $queued change${if (queued == 1) "" else "s"} saved"
                     queued > 0 -> "$queued change${if (queued == 1) "" else "s"} queued"
                     else -> "Field journal is up to date"
@@ -2026,7 +2028,8 @@ private fun SyncStrip(
             Text(
                 when {
                     !status.connected -> "Keep hiking—everything here is stored on this phone."
-                    remainingPhotos > 0 -> "You can leave HikeJournal; Android will continue this transfer."
+                    status.uploadingPhotos && remainingPhotos > 0 -> "Transfer in progress. Your photos stay on this phone until uploaded."
+                    remainingPhotos > 0 -> "Saved on this phone. Uploads retry automatically."
                     queued > 0 -> "You can keep using HikeJournal; sync starts automatically."
                     else -> "Photos and notes sync safely in the background."
                 },

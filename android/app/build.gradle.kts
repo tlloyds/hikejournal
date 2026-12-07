@@ -113,7 +113,7 @@ android {
                 quoted(configuredSatelliteOfflineStyleUrl.orEmpty()),
             )
             buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", quoted(configuredGoogleWebClientId.orEmpty()))
-            buildConfigField("boolean", "GOOGLE_AUTH_ENABLED", configuredGoogleWebClientId?.isNotBlank().toString())
+            buildConfigField("boolean", "GOOGLE_AUTH_ENABLED", (!configuredGoogleWebClientId.isNullOrBlank()).toString())
         }
         release {
             isMinifyEnabled = true

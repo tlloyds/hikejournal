@@ -31,10 +31,18 @@ import com.hikejournal.app.data.FieldChecklistSpeciesResult
 import com.hikejournal.app.data.FieldBriefing
 import com.hikejournal.app.data.FieldMark
 import com.hikejournal.app.data.FieldCelebration
+import com.hikejournal.app.data.CelebrationKind
+import com.hikejournal.app.data.IdentificationRevealInbox
+import com.hikejournal.app.data.identificationRevealOwner
+import com.hikejournal.app.data.singleIdentificationReveal
+import com.hikejournal.app.data.captureIdentificationBaseline
+import com.hikejournal.app.data.identificationIdentities
+import com.hikejournal.app.data.withKnownSpecies
 import com.hikejournal.app.data.HikeComparison
 import com.hikejournal.app.data.NearbySpecies
 import com.hikejournal.app.data.NearbyRiverGauge
 import com.hikejournal.app.data.Photo
+import com.hikejournal.app.data.PhotoTransferService
 import com.hikejournal.app.data.PlaceProfile
 import com.hikejournal.app.data.PublishBatchStatus
 import com.hikejournal.app.data.PublishBatchRequest
@@ -61,7 +69,7 @@ import com.hikejournal.app.data.calculateTrailBadges
 import com.hikejournal.app.data.buildConfirmedSpeciesCelebration
 import com.hikejournal.app.data.buildHikeMilestoneCelebration
 import com.hikejournal.app.data.buildKnownSpeciesRediscoveryCelebration
-import com.hikejournal.app.data.buildReviewBatchCelebration
+import com.hikejournal.app.data.buildIdentificationCelebration
 import com.hikejournal.app.data.speciesTypeCounts
 import com.hikejournal.app.data.reviewQueueAfterDecision
 import com.hikejournal.app.data.withoutHikes
@@ -87,6 +95,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class LongitudinalDestination { PlaceProfile, FieldBriefing, Comparison }
 
@@ -236,6 +247,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var observedSpeciesBatchWorkId: UUID? = null
     private var observedPublishBatchWorkId: UUID? = null
     private var handledSpeciesBatchWorkId: UUID? = null
+    private val identificationReveals = IdentificationRevealInbox(appContext)
+    private val identificationRevealMutex = Mutex()
     private var handledPublishBatchWorkId: UUID? = null
     private var mapDataValidated = false
     private var mapViewportJob: Job? = null
@@ -311,6 +324,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     previousConnected = previousConnected,
                     connected = syncStatus.connected,
                 )
+                if (previousConnected == false && syncStatus.connected) showNextIdentificationReveal()
                 previousOutstandingSyncCount = outstandingSyncCount
                 previousConnected = syncStatus.connected
                 val journalNeedsRemoteUrls = syncStatus.connected &&
@@ -362,6 +376,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun beginAppLoad() {
+        showNextIdentificationReveal()
         refreshCompanionConfig()
         primeMapData()
         loadInitialLibrary()
@@ -524,6 +539,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 .getWorkInfosForUniqueWorkFlow(SpeciesReviewBatchWork.WorkName)
                 .collect { workInfos ->
                     val work = workInfos.firstOrNull() ?: return@collect
+                    // A job may have finished before this ViewModel existed. Its persisted
+                    // reveal does not depend on adopting a running WorkManager job.
+                    if (work.state == WorkInfo.State.SUCCEEDED) showNextIdentificationReveal()
                     if (!adoptSpeciesBatchWork(work)) return@collect
                     val status = if (work.state.isFinished) {
                         SpeciesReviewBatchWork.statusFromData(work.outputData)
@@ -600,53 +618,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     ),
                 )
             }
-            val batchPhotoIds = SpeciesReviewBatchWork.loadRequest(appContext)
-                ?.groups
-                .orEmpty()
-                .flatten()
-                .toSet()
-            viewModelScope.launch {
-                val speciesResult = runCatching { repository.loadSpecies() }.getOrNull()
-                val reviewResult = runCatching { repository.loadReviewQueue() }.getOrNull()
-                val updatedSpecies = speciesResult?.value
-                val updatedReviewQueue = reviewResult?.value
-                val suggestionCount = updatedReviewQueue
-                    ?.filter { it.id in batchPhotoIds }
-                    ?.mapNotNull { item ->
-                        item.candidates.firstOrNull()?.let { candidate ->
-                            candidate.taxonId?.toString()
-                                ?: candidate.scientificName.ifBlank { candidate.commonName }.lowercase()
-                        }
-                    }
-                    ?.distinct()
-                    ?.size
-                _state.update { current ->
-                    val refreshedSpecies = updatedSpecies ?: current.species
-                    val celebrationStatus = terminalStatus.copy(
-                        items = updatedReviewQueue
-                            ?.filter { it.id in batchPhotoIds }
-                            ?.takeIf { it.isNotEmpty() }
-                            ?: terminalStatus.items,
-                    )
-                    val celebration = buildReviewBatchCelebration(
-                        status = celebrationStatus,
-                        existingSpecies = refreshedSpecies,
-                    )
-                    current.copy(
-                        species = refreshedSpecies,
-                        reviewQueue = updatedReviewQueue ?: current.reviewQueue,
-                        isReviewOffline = reviewResult?.fromCache ?: current.isReviewOffline,
-                        badgesHydrated = if (updatedSpecies != null) false else current.badgesHydrated,
-                        notice = if (celebration != null) null else buildSpeciesReviewBatchNotice(
-                            status = terminalStatus,
-                            species = refreshedSpecies,
-                            suggestionCount = suggestionCount,
-                        ),
-                        celebration = celebration ?: current.celebration,
-                    )
-                }
-                if (updatedReviewQueue == null) loadReviewQueue(force = true)
-            }
+            loadReviewQueue(force = true)
         } else {
             _state.update { current ->
                 current.copy(
@@ -1858,7 +1830,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _state.update { it.copy(identifyingReviewId = item.id, error = null) }
-            runCatching { repository.requestReviewRecommendation(item.id) }
+            runCatching { requestAndRecordRecommendation(item.id) }
                 .onSuccess { recommended ->
                     _state.update { state ->
                         state.copy(
@@ -1912,7 +1884,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 error = null,
             )
         }
-        runCatching { SpeciesReviewBatchWork.enqueue(appContext, groups) }
+        val knownAtRequest = _state.value.species
+            .takeIf { it.isNotEmpty() }
+            ?.identificationIdentities()
+        runCatching { SpeciesReviewBatchWork.enqueue(appContext, groups, knownAtRequest) }
             .onSuccess { workId ->
                 observedSpeciesBatchWorkId = workId
                 handledSpeciesBatchWorkId = null
@@ -1947,7 +1922,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _state.update { it.copy(identifyingReviewId = photo.id, error = null) }
-            runCatching { repository.requestReviewRecommendation(photo.id) }
+            runCatching { requestAndRecordRecommendation(photo.id) }
                 .onSuccess { recommended ->
                     updatePhotoState(photo.id) { recommended.photo }
                     _state.update { it.copy(identifyingReviewId = null) }
@@ -2886,58 +2861,63 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             var photoToIdentify: String? = null
-            _state.update { it.copy(uploadCurrent = 0, uploadTotal = uris.size, error = null) }
-            for ((index, uri) in uris.withIndex()) {
-                val result = runCatching {
-                    repository.uploadPhoto(
-                        hikeId,
-                        uri,
-                        caption,
-                        queueForReview,
-                        scheduleSync = index == 0,
-                    )
-                }
-                if (result.isFailure) {
-                    repository.scheduleSync()
-                    _state.update {
-                        it.copy(
-                            uploadCurrent = 0,
-                            uploadTotal = 0,
-                            prioritizingPhotoId = null,
-                            error = result.exceptionOrNull().userMessage(),
+            PhotoTransferService.beginImport(appContext)
+            try {
+                _state.update { it.copy(uploadCurrent = 0, uploadTotal = uris.size, error = null) }
+                for ((index, uri) in uris.withIndex()) {
+                    val result = runCatching {
+                        repository.uploadPhoto(
+                            hikeId,
+                            uri,
+                            caption,
+                            queueForReview,
+                            scheduleSync = index == 0,
                         )
                     }
-                    return@launch
+                    if (result.isFailure) {
+                        _state.update {
+                            it.copy(
+                                uploadCurrent = 0,
+                                uploadTotal = 0,
+                                prioritizingPhotoId = null,
+                                error = result.exceptionOrNull().userMessage(),
+                            )
+                        }
+                        return@launch
+                    }
+                    val savedPhoto = result.getOrThrow()
+                    PhotoTransferService.photoStaged()
+                    if (prioritizeForIdentification && photoToIdentify == null && !savedPhoto.isVideo) {
+                        photoToIdentify = savedPhoto.id
+                        _state.update { it.copy(prioritizingPhotoId = savedPhoto.id) }
+                    }
+                    _state.update { state ->
+                        val journal = state.journal?.takeIf { it.id == hikeId }
+                        state.copy(
+                            journal = journal?.copy(
+                                photos = journal.photos.filterNot { it.id == savedPhoto.id } + savedPhoto,
+                                photoCount = journal.photos.count { it.id != savedPhoto.id } + 1,
+                                coverUrl = journal.coverUrl.ifBlank { savedPhoto.url },
+                            ) ?: state.journal,
+                            hikes = state.hikes.map { hike ->
+                                if (hike.id == hikeId) {
+                                    hike.copy(
+                                        photoCount = hike.photoCount + 1,
+                                        coverUrl = hike.coverUrl.ifBlank { savedPhoto.url },
+                                    )
+                                } else {
+                                    hike
+                                }
+                            },
+                            uploadCurrent = index + 1,
+                        )
+                    }
+                    onUploaded(savedPhoto)
                 }
-                val savedPhoto = result.getOrThrow()
-                if (prioritizeForIdentification && photoToIdentify == null && !savedPhoto.isVideo) {
-                    photoToIdentify = savedPhoto.id
-                    _state.update { it.copy(prioritizingPhotoId = savedPhoto.id) }
-                }
-                _state.update { state ->
-                    val journal = state.journal?.takeIf { it.id == hikeId }
-                    state.copy(
-                        journal = journal?.copy(
-                            photos = journal.photos.filterNot { it.id == savedPhoto.id } + savedPhoto,
-                            photoCount = journal.photos.count { it.id != savedPhoto.id } + 1,
-                            coverUrl = journal.coverUrl.ifBlank { savedPhoto.url },
-                        ) ?: state.journal,
-                        hikes = state.hikes.map { hike ->
-                            if (hike.id == hikeId) {
-                                hike.copy(
-                                    photoCount = hike.photoCount + 1,
-                                    coverUrl = hike.coverUrl.ifBlank { savedPhoto.url },
-                                )
-                            } else {
-                                hike
-                            }
-                        },
-                        uploadCurrent = index + 1,
-                    )
-                }
-                onUploaded(savedPhoto)
+            } finally {
+                PhotoTransferService.endImport()
+                repository.scheduleSync()
             }
-            repository.scheduleSync()
             _state.update { it.copy(uploadCurrent = 0, uploadTotal = 0) }
             if (photoToIdentify != null) {
                 runCatching { repository.syncPhotoNow(photoToIdentify) }
@@ -3339,8 +3319,77 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(notice = null) }
     }
 
+    private suspend fun requestAndRecordRecommendation(photoId: String): ReviewItem = coroutineScope {
+        val owner = identificationRevealOwner(repository)
+        val visibleGuide = _state.value.species.takeIf { it.isNotEmpty() }?.identificationIdentities()
+        val fallbackBaseline = if (visibleGuide == null && owner != null) async {
+            withTimeoutOrNull(3_000L) { repository.captureIdentificationBaseline() }
+        } else null
+        try {
+            val item = repository.requestReviewRecommendation(photoId)
+            val reveal = item.singleIdentificationReveal()
+            if (reveal != null && owner != null && owner == identificationRevealOwner(repository)) {
+                val snapshot = reveal.withKnownSpecies(visibleGuide ?: fallbackBaseline?.await())
+                if (identificationReveals.record(owner, snapshot)) showNextIdentificationReveal()
+            }
+            item
+        } finally {
+            fallbackBaseline?.cancel()
+        }
+    }
+
+    private fun showNextIdentificationReveal() {
+        viewModelScope.launch {
+            identificationRevealMutex.withLock {
+                if (_state.value.celebration != null) return@withLock
+                val owner = identificationRevealOwner(repository) ?: return@withLock
+                val pending = identificationReveals.pending(owner)
+                if (pending.isEmpty()) return@withLock
+                var fallbackSpecies: List<SpeciesRecord>? = null
+                for (reveal in pending) {
+                    // New releases capture the known taxa before identification, so a
+                    // later Accept ID cannot turn an unread possible discovery into a known ID.
+                    val species = if (reveal.knownAtRequest != null) emptyList() else {
+                        fallbackSpecies ?: (
+                            _state.value.species.takeIf { it.isNotEmpty() }
+                                ?: try {
+                                    (repository.loadCachedSpecies() ?: repository.loadSpecies()).value
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    continue
+                                }
+                            ).also { fallbackSpecies = it }
+                    }
+                    if (owner != identificationRevealOwner(repository)) return@withLock
+                    val celebration = buildIdentificationCelebration(reveal, species)
+                    if (celebration == null) {
+                        identificationReveals.acknowledge(owner, reveal.id)
+                    } else {
+                        _state.update { state ->
+                            if (state.celebration == null) state.copy(celebration = celebration) else state
+                        }
+                        return@withLock
+                    }
+                }
+            }
+        }
+    }
+
     fun dismissCelebration() {
-        _state.update { it.copy(celebration = null) }
+        val celebration = _state.value.celebration
+        val owner = identificationRevealOwner(repository)
+        viewModelScope.launch {
+            identificationRevealMutex.withLock {
+                if (celebration?.kind == CelebrationKind.Identification && owner != null) {
+                    identificationReveals.acknowledge(owner, celebration.id)
+                }
+                _state.update { state ->
+                    if (state.celebration?.id == celebration?.id) state.copy(celebration = null) else state
+                }
+            }
+            showNextIdentificationReveal()
+        }
     }
 
     private fun updatePhotoState(photoId: String, update: (Photo) -> Photo) {

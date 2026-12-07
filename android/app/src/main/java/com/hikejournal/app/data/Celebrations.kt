@@ -36,6 +36,9 @@ private fun speciesIdentity(taxonId: Long?, scientificName: String, commonName: 
 private fun SpeciesRecord.identity(): String = speciesIdentity(taxonId, scientificName, commonName)
 private fun ReviewCandidate.identity(): String = speciesIdentity(taxonId, scientificName, commonName)
 
+internal fun List<SpeciesRecord>.identificationIdentities(): Set<String> =
+    mapTo(mutableSetOf()) { it.identity() }
+
 private fun parseObservedInstant(value: String?): Instant? {
     val raw = value?.trim().orEmpty()
     if (raw.isBlank()) return null
@@ -70,20 +73,45 @@ private fun lifeGroupSubject(iconicTaxonName: String): String = when (val group 
     else -> group.removeSuffix("s")
 }
 
+internal fun ReviewItem.identificationSuggestion(): IdentificationSuggestion? =
+    candidates.firstOrNull()?.let { candidate ->
+        IdentificationSuggestion(candidate.identity(), lifeGroupLabel(candidate.iconicTaxonName), photo.url)
+    }
+
+internal fun ReviewItem.singleIdentificationReveal(): IdentificationReveal? =
+    identificationSuggestion()?.let { suggestion ->
+        IdentificationReveal(
+            id = "recommendation:$id:${suggestion.identity}",
+            isBatch = false,
+            processedCount = 1,
+            suggestions = listOf(suggestion),
+        )
+    }
+
 fun buildReviewBatchCelebration(
     status: ReviewBatchStatus,
     existingSpecies: List<SpeciesRecord>,
+): FieldCelebration? = buildIdentificationCelebration(
+    IdentificationReveal(
+        id = "batch:${status.jobId}",
+        isBatch = true,
+        processedCount = status.processedCount,
+        suggestions = status.items.mapNotNull(ReviewItem::identificationSuggestion),
+        warning = status.warnings.firstOrNull(),
+    ),
+    existingSpecies,
+)
+
+internal fun buildIdentificationCelebration(
+    reveal: IdentificationReveal,
+    existingSpecies: List<SpeciesRecord>,
 ): FieldCelebration? {
-    if (status.processedCount <= 0) return null
-    val suggestions = status.items
-        .mapNotNull { item -> item.candidates.firstOrNull()?.let { candidate -> item to candidate } }
-        .distinctBy { (_, candidate) -> candidate.identity() }
-    val known = existingSpecies.mapTo(mutableSetOf()) { it.identity() }
-    val possibleNew = suggestions.filter { (_, candidate) -> candidate.identity() !in known }
-    val typeCounts = possibleNew
-        .groupingBy { (_, candidate) -> lifeGroupLabel(candidate.iconicTaxonName) }
-        .eachCount()
-        .filterKeys { it != "species" }
+    if (reveal.processedCount <= 0) return null
+    val suggestions = reveal.suggestions.distinctBy { it.identity }
+    val known = reveal.knownAtRequest ?: existingSpecies.identificationIdentities()
+    val possibleNew = suggestions.filter { it.identity !in known }
+    if (!reveal.isBatch && possibleNew.isEmpty()) return null
+    val typeCounts = possibleNew.groupingBy { it.group }.eachCount().filterKeys { it != "species" }
     val typeDetail = typeCounts.entries
         .sortedByDescending { it.value }
         .take(2)
@@ -97,23 +125,23 @@ fun buildReviewBatchCelebration(
     }
     val detail = buildString {
         append("Review the suggestions to add confirmed finds to your Field Guide.")
-        if (typeDetail.isNotBlank()) append(" $typeDetail are new possibilities in this batch.")
-        status.warnings.firstOrNull()?.let { append(" $it") }
+        if (reveal.isBatch && typeDetail.isNotBlank()) append(" New possibilities: $typeDetail.")
+        reveal.warning?.let { append(" $it") }
     }
     val imageItems = possibleNew.ifEmpty { suggestions }
     return FieldCelebration(
-        id = "batch:${status.jobId}",
+        id = reveal.id,
         kind = CelebrationKind.Identification,
         eyebrow = "THE FIELD NOTES ARE IN",
         title = title,
         detail = detail,
-        imageUrls = imageItems.map { it.first.photo.url }.filter(String::isNotBlank).distinct().take(3),
+        imageUrls = imageItems.map { it.photoUrl }.filter(String::isNotBlank).distinct().take(3),
         highlights = listOf(
-            CelebrationHighlight(status.processedCount.toString(), "photos read"),
+            CelebrationHighlight(reveal.processedCount.toString(), "photos read"),
             CelebrationHighlight(suggestions.size.toString(), "unique IDs"),
             CelebrationHighlight(possibleNew.size.toString(), "possible new"),
         ),
-        actionLabel = "Review discoveries",
+        actionLabel = if (reveal.isBatch) "Review discoveries" else "Review suggestion",
     )
 }
 

@@ -144,9 +144,14 @@ class BrandDesignReviewTest {
         onPreferences: (SpeciesCollectionPreferences) -> Unit = {},
     ) {
         Frame(TopDestination.Species) {
-            SpeciesIndexScreen(records, listOf(hike), emptyList(), null, emptyList(), null, null, null, null,
+            SpeciesIndexScreen(
+                species = records, hikes = listOf(hike), locations = emptyList(), locationsLoading = false,
+                fieldChecklists = emptyList(), discoveryAreas = emptyList(), nearbySpecies = null, quests = emptyList(),
+                questMapQuest = null, questMapTaxon = null, questSightingsMap = null, initialNearbyAreaName = null,
                 loading = false, discoveryLoading = false, savingQuest = false, offline = false, discoveryNotice = null,
                 questMapLoading = false, questMapNotice = null, onRefresh = {}, onRefreshDiscovery = {}, onOpenDiscovery = {},
+                onOpenChecklists = {}, onCreateChecklist = { _, _ -> null }, onUpdateChecklist = {},
+                onDeleteChecklist = {}, searchChecklistSpecies = { emptyList() },
                 onLoadNearby = { _, _, _, _, _, _, _ -> }, onSaveQuest = { _, _, _, _ -> }, onSaveQuestFocus = { _, _ -> },
                 onRenameQuest = { _, _ -> }, onArchiveQuest = {}, onDeleteQuest = {}, onOpenNearbyMap = { _, _ -> },
                 onOpenQuestMap = { _, _ -> }, onRefreshQuestMap = {}, onCloseQuestMap = {}, onInitialAreaConsumed = {},

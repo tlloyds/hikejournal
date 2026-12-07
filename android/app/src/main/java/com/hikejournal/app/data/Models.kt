@@ -733,6 +733,7 @@ data class SyncStatus(
     val coverSyncHikeIds: Set<String> = emptySet(),
     val pendingPhotoCount: Int = 0,
     val syncingPhotoCount: Int = 0,
+    val uploadingPhotos: Boolean = false,
     val pendingReviewDecisionCount: Int = 0,
     val reviewDecisionAttentionCount: Int = 0,
 )
