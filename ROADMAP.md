@@ -4,7 +4,7 @@
 
 All eleven tickets are implemented in this working tree in the recommended order. The evidence log records automated and simulator/device results plus the remaining source-coverage and physical-device checks.
 
-**Release candidate · December 13, 2026.** Shared version `0.12.7`, Android build `218`; signed APK/AAB verification and a build 217→218 emulator upgrade passed. A private production database backup was restored and validated, and the unapplied feature migrations were applied in dependency order. Main push, Cloud Run verification and GitHub publication remain to complete. See the [release notes](docs/release-notes/0.12.7.md).
+**Release candidate · December 13, 2026.** Shared version `0.12.7`, Android build `218`; signed APK/AAB verification and a build 217→218 emulator upgrade passed. A private production database backup was restored and validated, and the unapplied feature migrations were applied in dependency order. `main` is pushed and Cloud Run reports version `0.12.7`; GitHub publication remains. See the [release notes](docs/release-notes/0.12.7.md).
 
 The tickets retain the owner's numbering. The table gives the recommended build order. All eleven are requested. The delivery order, interface details and route tolerances are proposed defaults to validate during implementation. Example sightings and numbers are illustrative.
 
