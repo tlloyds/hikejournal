@@ -17,6 +17,7 @@ struct JournalLibraryView: View {
     @State private var showingEverydayMedia = false
     @State private var showingPlaces = false
     @State private var showingMedals = false
+    @State private var showingYearbook = false
     @State private var pendingEverydayPhoto: Photo?
     @State private var inspectingEverydayPhoto: Photo?
 
@@ -54,6 +55,11 @@ struct JournalLibraryView: View {
                             showingMedals = true
                         } label: {
                             Label("Trail medals", systemImage: "medal.fill")
+                        }
+                        Button {
+                            showingYearbook = true
+                        } label: {
+                            Label("Yearbook · last month", systemImage: "calendar")
                         }
                     } label: {
                         Label(scope.title, systemImage: "line.3.horizontal.decrease.circle")
@@ -113,6 +119,9 @@ struct JournalLibraryView: View {
             }
             .sheet(isPresented: $showingMedals) {
                 TrailMedalsView(model: model)
+            }
+            .sheet(isPresented: $showingYearbook) {
+                YearbookView(journal: journal)
             }
             .alert(
                 "Journal needs attention",
@@ -1872,6 +1881,9 @@ private struct HikeComparisonSheet: View {
                             WeatherMetric(value: "\(comparison.onlyA.count)", label: "only first")
                             WeatherMetric(value: "\(comparison.onlyB.count)", label: "only second")
                         }
+                        if let overlap = comparison.routeOverlap {
+                            RouteOverlapSection(overlap: overlap, titleA: comparison.hikeA.title, titleB: comparison.hikeB.title)
+                        }
                         if !comparison.guidance.isEmpty {
                             Text(comparison.guidance)
                                 .font(HikeJournalTheme.body())
@@ -1900,6 +1912,159 @@ private struct HikeComparisonSheet: View {
             }
             isLoading = false
         }
+    }
+}
+
+private struct RouteOverlapSection: View {
+    let overlap: RouteOverlap
+    let titleA: String
+    let titleB: String
+    @State private var selectedSectionID: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("ROUTE OVERLAP").font(HikeJournalTheme.label(11)).tracking(1.2).foregroundStyle(HikeJournalTheme.inkMuted)
+            if overlap.reliable, let percent = overlap.headlinePercent {
+                Text("\(Int(percent.rounded()))% route overlap")
+                    .font(HikeJournalTheme.display(23, relativeTo: .title2))
+                    .foregroundStyle(HikeJournalTheme.ink)
+                Text("\(titleA): \(miles(overlap.routeA.matchedMeters)) of \(miles(overlap.routeA.lengthMeters)) miles matched (\(Int(overlap.routeA.percent ?? 0))%). \(titleB): \(miles(overlap.routeB.matchedMeters)) of \(miles(overlap.routeB.lengthMeters)) miles matched (\(Int(overlap.routeB.percent ?? 0))%).")
+                    .font(HikeJournalTheme.body(13))
+                    .foregroundStyle(HikeJournalTheme.inkMuted)
+                RouteOverlapSketch(overlap: overlap)
+                    .frame(height: 180)
+                    .accessibilityLabel("Route comparison. Shared distance is green, \(titleA) only is amber, \(titleB) only is blue, and unclear distance is dashed brown.")
+                HStack(spacing: 12) {
+                    legend("Shared", color: Color(red: 0.09, green: 0.42, blue: 0.33))
+                    legend(titleA, color: Color(red: 0.71, green: 0.42, blue: 0.15))
+                    legend(titleB, color: Color(red: 0.26, green: 0.47, blue: 0.66))
+                    legend("Unclear", color: Color(red: 0.55, green: 0.45, blue: 0.33))
+                }
+                .font(HikeJournalTheme.body(11))
+                if !overlap.segments.isEmpty {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("ROUTE SECTIONS")
+                            .font(HikeJournalTheme.label(11))
+                            .tracking(1.1)
+                            .foregroundStyle(HikeJournalTheme.inkMuted)
+                            .padding(.top, 12)
+                            .padding(.bottom, 3)
+                        ForEach(overlap.segments, id: \.id) { segment in
+                            Button {
+                                selectedSectionID = segment.id
+                            } label: {
+                                HStack {
+                                    Text(sectionTitle(segment))
+                                        .font(HikeJournalTheme.body(14))
+                                        .foregroundStyle(selectedID == segment.id ? HikeJournalTheme.moss : HikeJournalTheme.ink)
+                                    Spacer()
+                                    Text("\(miles(segment.distanceMeters)) mi")
+                                        .font(HikeJournalTheme.label(12))
+                                        .foregroundStyle(HikeJournalTheme.inkMuted)
+                                }
+                                .contentShape(Rectangle())
+                                .padding(.vertical, 9)
+                            }
+                            .buttonStyle(.plain)
+                            Rectangle().fill(HikeJournalTheme.line).frame(height: 1)
+                        }
+                        if let section = overlap.segments.first(where: { $0.id == selectedID }) {
+                            Text("\(miles(section.distanceMeters)) miles recorded along this \(section.state) section.")
+                                .font(HikeJournalTheme.body(13))
+                                .foregroundStyle(HikeJournalTheme.inkMuted)
+                                .padding(.top, 10)
+                            if section.nearbyPhotos.isEmpty {
+                                Text("No geotagged photo evidence was recorded near this section.")
+                                    .font(HikeJournalTheme.body(13))
+                                    .foregroundStyle(HikeJournalTheme.inkMuted)
+                                    .padding(.top, 6)
+                            } else {
+                                ForEach(section.nearbyPhotos) { photo in
+                                    HStack(spacing: 10) {
+                                        JournalRemoteImage(urlString: photo.url, fallback: "photo")
+                                            .frame(width: 54, height: 54)
+                                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                                            .accessibilityHidden(true)
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            Text(photo.speciesNames.joined(separator: ", "))
+                                                .font(HikeJournalTheme.body(13))
+                                                .foregroundStyle(HikeJournalTheme.ink)
+                                                .lineLimit(2)
+                                            if photo.speciesNames.isEmpty {
+                                                Text(photo.caption.isEmpty ? "Journal photo" : photo.caption)
+                                                    .font(HikeJournalTheme.body(13))
+                                                    .foregroundStyle(HikeJournalTheme.ink)
+                                                    .lineLimit(2)
+                                            }
+                                            Text("\(Int(photo.distanceMeters.rounded())) m from route")
+                                                .font(HikeJournalTheme.label(11))
+                                                .foregroundStyle(HikeJournalTheme.inkMuted)
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.top, 9)
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(overlap.guidance).font(HikeJournalTheme.body(12)).foregroundStyle(HikeJournalTheme.inkMuted)
+            } else {
+                Text(overlap.guidance).font(HikeJournalTheme.body()).foregroundStyle(HikeJournalTheme.inkMuted)
+            }
+        }
+        .padding(.vertical, 8)
+    }
+
+    private func miles(_ meters: Double) -> String { String(format: "%.1f", meters / 1_609.344) }
+
+    private var selectedID: String? { selectedSectionID ?? overlap.segments.first?.id }
+
+    private func sectionTitle(_ segment: RouteOverlapSegment) -> String {
+        switch segment.state {
+        case "shared": "Shared section"
+        case "unclear": "Unclear section"
+        default: segment.route == "a" ? "\(titleA) only" : "\(titleB) only"
+        }
+    }
+
+    private func legend(_ label: String, color: Color) -> some View {
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(label).lineLimit(1)
+        }
+    }
+}
+
+private struct RouteOverlapSketch: View {
+    let overlap: RouteOverlap
+
+    var body: some View {
+        let points = overlap.segments.flatMap(\.coordinates)
+        let minLat = points.map(\.latitude).min() ?? 0
+        let maxLat = points.map(\.latitude).max() ?? 1
+        let minLng = points.map(\.longitude).min() ?? 0
+        let maxLng = points.map(\.longitude).max() ?? 1
+        Canvas { context, size in
+            for segment in overlap.segments where segment.coordinates.count > 1 {
+                var path = Path()
+                for (index, point) in segment.coordinates.enumerated() {
+                    let x = (point.longitude - minLng) / max(0.00001, maxLng - minLng) * size.width
+                    let y = size.height - (point.latitude - minLat) / max(0.00001, maxLat - minLat) * size.height
+                    let position = CGPoint(x: x, y: y)
+                    if index == 0 { path.move(to: position) } else { path.addLine(to: position) }
+                }
+                let color: Color = switch segment.state {
+                case "shared": Color(red: 0.09, green: 0.42, blue: 0.33)
+                case "unclear": Color(red: 0.55, green: 0.45, blue: 0.33)
+                default: segment.route == "a" ? Color(red: 0.71, green: 0.42, blue: 0.15) : Color(red: 0.26, green: 0.47, blue: 0.66)
+                }
+                let style = StrokeStyle(lineWidth: 3, lineCap: .round, lineJoin: .round, dash: segment.state == "unclear" ? [6, 4] : [])
+                context.stroke(path, with: .color(color), style: style)
+            }
+        }
+        .background(HikeJournalTheme.paper.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
     }
 }
 

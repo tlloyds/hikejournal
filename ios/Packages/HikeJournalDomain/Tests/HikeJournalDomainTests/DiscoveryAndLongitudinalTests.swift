@@ -98,7 +98,8 @@ final class DiscoveryAndLongitudinalTests: XCTestCase {
                 "reference_photo":{"url":"https://example.test/jay.jpg","attribution":"© Naturalist","license_code":"cc-by"},
                 "wikipedia_summary":"A Florida endemic bird.","collected":true,
                 "collection_photo_url":"https://example.test/my-jay.jpg"
-              }]}]
+              }]}],
+              "research_questions":[{"id":"question-1","question":"Photograph the leaf underside","status":"open","tentative_name":"Orchid","evidence":"Check the vein pattern","revisit_on":"2026-09-01","anchor_photo":{"url":"https://example.test/old.jpg","thumbnail_url":"https://example.test/old-thumb.jpg"}}]
             }
             """
         )
@@ -112,6 +113,8 @@ final class DiscoveryAndLongitudinalTests: XCTestCase {
         XCTAssertEqual(taxon.matchReason, "Often reported here.\n\nSeen last summer.")
         XCTAssertEqual(taxon.collectionPhotoUrl, "https://example.test/my-jay.jpg")
         XCTAssertTrue(taxon.collected)
+        XCTAssertEqual(briefing.researchQuestions.first?.question, "Photograph the leaf underside")
+        XCTAssertEqual(briefing.researchQuestions.first?.anchorPhotoThumbnailURL, "https://example.test/old-thumb.jpg")
     }
 
     func testPlaceProfileKeepsSummaryTaxaSeasonsVisitsAndRejectsInvalidCoordinates() throws {
@@ -157,7 +160,11 @@ final class DiscoveryAndLongitudinalTests: XCTestCase {
               "species":{"shared":[{"key":"taxon:1","taxon_id":1,"common_name":"Sundew",
                                      "reference_photo_url":"https://example.test/sundew.jpg"}],"only_a":[],"only_b":[]},
               "weather":{"hike_a":{"provider":"open-meteo","condition_label":"Overcast","temperature_mean_c":27},"hike_b":null},
-              "guidance":"Compare like seasons."
+              "guidance":"Compare like seasons.",
+              "route_overlap":{"method_version":"route-overlap-v1","corridor_meters":20,"reliable":true,"status":"complete","headline_percent":66.7,
+                "route_a":{"length_meters":1609.3,"matched_meters":965.6,"unclear_meters":0,"percent":60},
+                "route_b":{"length_meters":1609.3,"matched_meters":1207,"unclear_meters":5,"percent":75},
+                "segments":[{"route":"a","state":"shared","coordinates":[{"lat":28,"lng":-82},{"lat":28.01,"lng":-82}]}],"guidance":"Directional lengths."}
             }
             """
         )
@@ -166,6 +173,9 @@ final class DiscoveryAndLongitudinalTests: XCTestCase {
         XCTAssertEqual(comparison.shared.first?.referencePhotoUrl, "https://example.test/sundew.jpg")
         XCTAssertEqual(comparison.weatherA?.conditionLabel, "Overcast")
         XCTAssertNil(comparison.weatherB)
+        XCTAssertEqual(comparison.routeOverlap?.headlinePercent, 66.7)
+        XCTAssertEqual(comparison.routeOverlap?.routeA.percent, 60)
+        XCTAssertEqual(comparison.routeOverlap?.segments.first?.coordinates.count, 2)
     }
 
     func testDiscoveryAreaSearchIsStableLimitedAndDiacriticInsensitive() {

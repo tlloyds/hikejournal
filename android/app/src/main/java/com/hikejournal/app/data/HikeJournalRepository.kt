@@ -20,6 +20,7 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 data class HikeDeletionResult(
@@ -54,9 +55,17 @@ internal fun expectedPhotoPageOffsets(expectedPhotoCount: Int?): List<Int> =
 class HikeJournalRepository(context: Context) {
     private val appContext = context.applicationContext
     private val api = HikeJournalApi(appContext)
+    private val accountStoragePreferences = appContext.getSharedPreferences(
+        "hikejournal_account_storage",
+        Context.MODE_PRIVATE,
+    )
     private val riverGaugePreferences = RiverGaugePreferences(appContext)
     private val locationLibraryPreferences = LocationLibraryPreferences(appContext)
     private val fieldChecklistPreferences = FieldChecklistPreferences(appContext)
+    private val inatUpdatePreferences = appContext.getSharedPreferences(
+        "hikejournal_inat_updates",
+        Context.MODE_PRIVATE,
+    )
     private val fieldChecklistSpeciesSearch = FieldChecklistSpeciesSearchClient()
     private val outdoorConditions = OutdoorConditionsClient()
     private val fieldQueue = FieldOperationQueue(appContext)
@@ -67,6 +76,16 @@ class HikeJournalRepository(context: Context) {
     private val recentlyLoadedHikes = ConcurrentHashMap<String, Long>()
     private val recentlyLoadedSpeciesIndexes = ConcurrentHashMap<String, Long>()
     private val recentlyLoadedSpeciesDetails = ConcurrentHashMap<String, Long>()
+
+    init {
+        // Upgrade builds already have an authenticated canonical subject. Recording that
+        // identity lets a later account switch quarantine any work from this installation.
+        api.authAccount?.let { account ->
+            if (accountStoragePreferences.getString("owner_scope", null) == null) {
+                runCatching { rememberStorageScope(account) }
+            }
+        }
+    }
 
     val syncStatus = fieldQueue.status
 
@@ -89,21 +108,83 @@ class HikeJournalRepository(context: Context) {
         recentlyLoadedHikes.remove(hikeId)
     }
 
-    suspend fun authenticateGoogle(credential: String, nonce: String): AuthAccount =
-        api.authenticateGoogle(credential, nonce)
+    suspend fun authenticateGoogle(credential: String, nonce: String): AuthAccount {
+        val account = api.authenticateGoogle(credential, nonce)
+        ensureAccountStorageScope(account)
+        return account
+    }
 
     suspend fun refreshAuthSession(): AuthAccount = api.refreshAuthSession()
 
-    suspend fun signOut() {
+    suspend fun signOut(keepLocalWork: Boolean = false): SignOutReview? = AccountSignOutTransition.run {
+        val review = runCatching { inspectSignOutReview(appContext) }
+            .getOrElse { failure ->
+                SignOutReview(
+                    canVerify = false,
+                    readError = failure.message ?: failure.javaClass.simpleName,
+                )
+            }
+        if (!keepLocalWork && !review.maySignOut) return@run review
+        api.authAccount?.let { account -> rememberStorageScope(account) }
+        SyncScheduler.cancel(appContext)
         api.signOut()
-        clearLocalAccountData()
+        if (!keepLocalWork) clearLocalAccountData()
+        null
     }
 
-    suspend fun deleteAccount() {
+    suspend fun deleteAccount() = AccountSignOutTransition.run {
         val checklistOwner = fieldChecklistOwnerScope()
+        val inatScope = inatUpdateStorageScope()
+        SyncScheduler.cancel(appContext)
         api.deleteAccount()
         fieldChecklistPreferences.clear(checklistOwner)
+        inatUpdatePreferences.edit()
+            .remove("job:$inatScope")
+            .remove("decisions:$inatScope")
+            .apply()
         clearLocalAccountData()
+        accountStoragePreferences.edit().remove("owner_scope").apply()
+    }
+
+    private suspend fun ensureAccountStorageScope(account: AuthAccount) {
+        val currentScope = storageScope(account, api.serverUrl)
+        val previousScope = accountStoragePreferences.getString("owner_scope", null)
+        if (previousScope == currentScope) return
+        AccountSignOutTransition.run {
+            val report = runCatching { inspectSignOutReview(appContext) }
+                .getOrElse { failure ->
+                    SignOutReview(
+                        canVerify = false,
+                        readError = failure.message ?: failure.javaClass.simpleName,
+                    )
+                }
+            if (!report.maySignOut) {
+                // The new credential is never allowed to drain or read the previous
+                // account's shared legacy store. Keep its files intact for the owner.
+                api.signOut()
+                throw IOException(
+                    "This phone still has work saved for another account. Sign in to that account " +
+                        "and sync it before switching accounts, or keep using it on this phone.",
+                )
+            }
+            SyncScheduler.cancel(appContext)
+            clearLocalAccountData()
+            rememberStorageScope(account, currentScope)
+        }
+    }
+
+    private fun rememberStorageScope(account: AuthAccount, scope: String = storageScope(account, api.serverUrl)) {
+        if (!accountStoragePreferences.edit().putString("owner_scope", scope).commit()) {
+            throw IOException("Could not safely associate this phone's saved work with the signed-in account.")
+        }
+    }
+
+    private fun storageScope(account: AuthAccount, serverUrl: String): String {
+        val canonical = "${serverUrl.trim().trimEnd('/').lowercase(java.util.Locale.ROOT)}|" +
+            account.subject.trim().lowercase(java.util.Locale.ROOT)
+        return MessageDigest.getInstance("SHA-256")
+            .digest(canonical.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
     }
 
     private suspend fun clearLocalAccountData() = withContext(Dispatchers.IO) {
@@ -125,17 +206,41 @@ class HikeJournalRepository(context: Context) {
 
     suspend fun loadCompanionConfig(): CompanionConfig = api.getCompanionConfig()
 
-    fun updateServerUrl(value: String) {
-        api.serverUrl = value
-    }
-
-    fun updateConnection(serverUrl: String, pairingKey: String) {
+    suspend fun updateConnection(serverUrl: String, pairingKey: String): SignOutReview? {
+        val previousServer = api.serverUrl.trim().trimEnd('/').lowercase(java.util.Locale.ROOT)
+        val nextServer = serverUrl.trim().trimEnd('/').lowercase(java.util.Locale.ROOT)
+        if (previousServer != nextServer) {
+            return AccountSignOutTransition.run {
+                val review = runCatching { inspectSignOutReview(appContext) }
+                    .getOrElse { failure ->
+                        SignOutReview(
+                            canVerify = false,
+                            readError = failure.message ?: failure.javaClass.simpleName,
+                        )
+                    }
+                if (!review.maySignOut) return@run review
+                val account = api.authAccount
+                SyncScheduler.cancel(appContext)
+                api.signOut()
+                api.serverUrl = serverUrl
+                api.pairingKey = pairingKey
+                clearLocalAccountData()
+                account?.let { rememberStorageScope(it, storageScope(it, api.serverUrl)) }
+                clearRecentLoads()
+                null
+            }
+        }
         api.serverUrl = serverUrl
         api.pairingKey = pairingKey
+        clearRecentLoads()
+        SyncScheduler.schedule(appContext)
+        return null
+    }
+
+    private fun clearRecentLoads() {
         recentlyLoadedHikes.clear()
         recentlyLoadedSpeciesIndexes.clear()
         recentlyLoadedSpeciesDetails.clear()
-        SyncScheduler.schedule(appContext)
     }
 
     suspend fun loadHikes(): LoadResult<List<Hike>> {
@@ -243,15 +348,708 @@ class HikeJournalRepository(context: Context) {
     fun loadFieldChecklists(): List<FieldChecklist> =
         fieldChecklistPreferences.load(fieldChecklistOwnerScope())
 
-    fun saveFieldChecklists(checklists: List<FieldChecklist>) {
+    fun saveFieldChecklists(checklists: List<FieldChecklist>): List<FieldChecklist> =
         fieldChecklistPreferences.save(fieldChecklistOwnerScope(), checklists)
+
+    fun loadUnassignedFieldChecklists(): List<FieldChecklist> =
+        fieldChecklistPreferences.loadUnassignedLocal()
+
+    fun unassignedFieldChecklistsNeedReview(): Boolean =
+        fieldChecklistPreferences.unassignedLocalHasMalformedData()
+
+    fun beginUnassignedFieldChecklistAdoption(checklists: List<FieldChecklist>) {
+        fieldChecklistPreferences.beginLocalAdoption(fieldChecklistOwnerScope(), checklists)
+    }
+
+    fun hasPendingUnassignedFieldChecklistAdoption(): Boolean =
+        fieldChecklistPreferences.pendingLocalAdoption(fieldChecklistOwnerScope()) != null
+
+    suspend fun syncFieldChecklists(): FieldChecklistSyncResult {
+        val owner = fieldChecklistOwnerScope()
+        val local = fieldChecklistPreferences.load(owner)
+        if (api.authAccount == null) return FieldChecklistSyncResult(local)
+
+        val migrationFinished = fieldChecklistPreferences.migrationComplete(owner)
+        val localAdoption = fieldChecklistPreferences.pendingLocalAdoption(owner)
+        if (localAdoption != null && fieldChecklistPreferences.unassignedLocalHasMalformedData()) {
+            return FieldChecklistSyncResult(
+                local,
+                "Some older local checklist data needs review. Its original copy is preserved on this phone.",
+            )
+        }
+        val migrationSource = if (migrationFinished) emptyList() else {
+            fieldChecklistPreferences.preserveMigrationSnapshot(owner)
+            fieldChecklistPreferences.loadMigrationSnapshot(owner)
+        }
+        if (!migrationFinished) fieldChecklistPreferences.queueInitialImport(owner, local)
+
+        val pending = fieldChecklistPreferences.pendingOperations(owner)
+        var operationResults = emptyList<JSONObject>()
+        if (pending.length() > 0) {
+            val response = JSONObject(api.syncFieldChecklistsJson(pending))
+            val results = response.optJSONArray("results") ?: JSONArray()
+            operationResults = buildList {
+                repeat(results.length()) { index -> results.optJSONObject(index)?.let(::add) }
+            }
+            fieldChecklistPreferences.acknowledgeOperations(
+                owner,
+                operationResults.mapNotNull { it.optString("operation_id").takeIf(String::isNotBlank) }.toSet(),
+            )
+        }
+
+        val remoteJson = JSONObject(api.getFieldChecklistsJson())
+        val remote = parseSyncedFieldChecklists(remoteJson)
+        if (!migrationFinished && (
+                fieldChecklistPreferences.migrationSnapshotHasMalformedData(owner) ||
+                    !migrationMatches(migrationSource, remote) ||
+                    localAdoption != null && !migrationMatches(localAdoption, remote)
+                )
+        ) {
+            return FieldChecklistSyncResult(
+                local,
+                "Some older checklist data needs review. The original copy is preserved on this phone.",
+            )
+        }
+        if (!migrationFinished) fieldChecklistPreferences.markMigrationComplete(owner)
+        if (localAdoption != null) fieldChecklistPreferences.finishLocalAdoption(owner)
+
+        val renameConflicts = operationResults.filter { result ->
+            result.optString("status") == "conflict" &&
+                result.optJSONObject("list") != null &&
+                result.optJSONObject("list")?.isNull("deleted_at") == true
+        }
+        val unresolvedConflicts = operationResults.any { result ->
+            result.optString("status") in setOf("deleted", "missing_parent", "duplicate_reference") ||
+                result.optString("status") == "conflict" && result.optJSONObject("entry") != null ||
+                result.optString("status") == "conflict" && result.optJSONObject("list")?.isNull("deleted_at") == false
+        }
+        if (unresolvedConflicts) fieldChecklistPreferences.preserveConflictSnapshot(owner, local)
+        val conflictIds = renameConflicts.mapNotNull { it.optJSONObject("list")?.optString("id") }.toSet()
+        val conflictCopies = local
+            .filter { it.id in conflictIds }
+            .map { checklist ->
+                checklist.copy(
+                    id = UUID.randomUUID().toString(),
+                    title = "${checklist.title} · offline copy",
+                    revision = 1,
+                    entries = checklist.entries.map { entry ->
+                        entry.copy(id = UUID.randomUUID().toString(), revision = 1)
+                    },
+                )
+            }
+        fieldChecklistPreferences.saveSynced(owner, remote)
+        if (conflictCopies.isNotEmpty()) {
+            val merged = remote + conflictCopies
+            val queued = fieldChecklistPreferences.save(owner, merged)
+            return FieldChecklistSyncResult(
+                queued,
+                "A competing checklist edit was kept as an offline copy. Review and rename it when convenient.",
+            )
+        }
+        return FieldChecklistSyncResult(
+            remote,
+            if (unresolvedConflicts) "A checklist changed or was removed on another device. Your phone's version is preserved for review." else null,
+        )
     }
 
     suspend fun searchFieldChecklistSpecies(query: String): List<FieldChecklistSpeciesResult> =
         fieldChecklistSpeciesSearch.search(query)
 
+    fun cachedInatUpdateJob(): InatUpdateJob? =
+        inatUpdatePreferences.getString(inatJobKey(), null)?.let(::parseInatUpdateJob)
+
+    fun cachedSecondLook(): SecondLookSnapshot? =
+        inatUpdatePreferences.getString(secondLookSnapshotKey(), null)?.let { raw ->
+            runCatching { parseSecondLookSnapshot(raw) }.getOrNull()
+        }
+
+    fun pendingSecondLookOperationCount(): Int =
+        runCatching { JSONArray(inatUpdatePreferences.getString(secondLookOperationsKey(), "[]")).length() }
+            .getOrDefault(0)
+
+    fun cachedBlindSpots(): BlindSpotsSnapshot? =
+        inatUpdatePreferences.getString(blindSpotsSnapshotKey(), null)?.let { raw ->
+            runCatching { parseBlindSpotsSnapshot(raw) }.getOrNull()
+        }
+
+    fun cachedTrailMedalHistory(): TrailMedalHistory? =
+        inatUpdatePreferences.getString(trailMedalHistoryKey(), null)?.let { raw ->
+            runCatching { parseTrailMedalHistory(raw) }.getOrNull()
+        }
+
+    suspend fun loadTrailMedalHistory(): TrailMedalHistory? {
+        if (api.authAccount == null) return cachedTrailMedalHistory()
+        return try {
+            api.getTrailMedalsJson() // Read-only inference is the dry-run preview.
+            api.reconcileTrailMedalsJson(dryRun = false)
+            api.getTrailMedalsJson().also {
+                inatUpdatePreferences.edit().putString(trailMedalHistoryKey(), it).apply()
+            }.let(::parseTrailMedalHistory)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            cachedTrailMedalHistory()
+        }
+    }
+
+    fun cachedYearbook(periodType: String, periodStart: String): YearbookSnapshot? =
+        inatUpdatePreferences.getString(yearbookKey(periodType, periodStart), null)?.let { raw ->
+            runCatching { parseYearbookSnapshot(raw) }.getOrNull()
+        }
+
+    suspend fun loadYearbook(periodType: String, periodStart: String): YearbookSnapshot? {
+        val cached = cachedYearbook(periodType, periodStart)
+        if (api.authAccount == null) return cached
+        val pendingKey = yearbookPendingKey(periodType, periodStart)
+        val pending = inatUpdatePreferences.getString(pendingKey, null)
+        if (pending != null) {
+            runCatching {
+                val row = JSONObject(pending)
+                api.saveYearbookEditsJson(
+                    periodType = periodType,
+                    periodStart = periodStart,
+                    coverPhotoId = row.optString("cover_photo_id").takeIf { !row.isNull("cover_photo_id") && it.isNotBlank() && it != "null" },
+                    hiddenPhotoIds = row.optJSONArray("hidden_photo_ids")?.let { values ->
+                        List(values.length()) { values.optString(it) }
+                    }.orEmpty(),
+                    note = row.optString("note"),
+                )
+            }.onSuccess { inatUpdatePreferences.edit().remove(pendingKey).apply() }
+        }
+        return try {
+            api.getYearbookJson(periodType, periodStart).also {
+                inatUpdatePreferences.edit().putString(yearbookKey(periodType, periodStart), it).apply()
+            }.let(::parseYearbookSnapshot)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            cached
+        }
+    }
+
+    suspend fun saveYearbookEdits(
+        snapshot: YearbookSnapshot,
+        coverPhotoId: String?,
+        hiddenPhotoIds: List<String>,
+        note: String,
+    ): YearbookSnapshot {
+        val hidden = hiddenPhotoIds.distinct()
+        val pendingKey = yearbookPendingKey(snapshot.periodType, snapshot.periodStart)
+        val body = JSONObject()
+            .put("cover_photo_id", coverPhotoId ?: JSONObject.NULL)
+            .put("hidden_photo_ids", JSONArray(hidden))
+            .put("note", note.take(500))
+        // Commit the offline edit before attempting the request, so a process exit
+        // cannot lose the user's editorial changes.
+        inatUpdatePreferences.edit().putString(pendingKey, body.toString()).commit()
+        val allPhotos = (snapshot.photos + snapshot.hiddenPhotos).distinctBy { it.photoId }
+        val visiblePhotos = allPhotos.filterNot { it.photoId in hidden }
+        val hiddenPhotos = allPhotos.filter { it.photoId in hidden }
+        val effectiveCover = coverPhotoId?.takeIf { id -> visiblePhotos.any { it.photoId == id } }
+            ?: visiblePhotos.firstOrNull()?.photoId
+        val edited = snapshot.copy(
+            coverPhotoId = effectiveCover,
+            coverNote = note.take(500),
+            hiddenPhotoIds = hidden,
+            photos = visiblePhotos,
+            hiddenPhotos = hiddenPhotos,
+        )
+        fun photoJson(photo: YearbookPhoto) = JSONObject()
+            .put("photo_id", photo.photoId)
+            .put("date", photo.date)
+            .put("common_name", photo.commonName)
+            .put("scientific_name", photo.scientificName)
+            .put("caption", photo.caption)
+            .put("url", photo.url)
+        inatUpdatePreferences.getString(yearbookKey(snapshot.periodType, snapshot.periodStart), null)?.let { raw ->
+            runCatching {
+                val root = JSONObject(raw)
+                val cover = JSONObject()
+                    .put("photo_id", effectiveCover ?: JSONObject.NULL)
+                    .put("note", note.take(500))
+                    .put("photo", visiblePhotos.firstOrNull { it.photoId == effectiveCover }?.let(::photoJson) ?: JSONObject.NULL)
+                root.put("cover", cover)
+                    .put("hidden_photo_ids", JSONArray(hidden))
+                    .put("photos", JSONArray().apply { visiblePhotos.forEach { put(photoJson(it)) } })
+                    .put("hidden_photos", JSONArray().apply { hiddenPhotos.forEach { put(photoJson(it)) } })
+                inatUpdatePreferences.edit().putString(yearbookKey(snapshot.periodType, snapshot.periodStart), root.toString()).apply()
+            }
+        }
+        return runCatching {
+            api.saveYearbookEditsJson(snapshot.periodType, snapshot.periodStart, effectiveCover, hidden, note)
+            val refreshed = api.getYearbookJson(snapshot.periodType, snapshot.periodStart)
+            inatUpdatePreferences.edit()
+                .putString(yearbookKey(snapshot.periodType, snapshot.periodStart), refreshed)
+                .remove(pendingKey)
+                .apply()
+            parseYearbookSnapshot(refreshed)
+        }.getOrElse { error ->
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            edited
+        }
+    }
+
+    suspend fun loadBlindSpots(): BlindSpotsSnapshot {
+        syncSecondLookOperations()
+        return try {
+            api.getBlindSpotsJson().also {
+                inatUpdatePreferences.edit().putString(blindSpotsSnapshotKey(), it).apply()
+            }.let(::parseBlindSpotsSnapshot)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            cachedBlindSpots() ?: throw error
+        }
+    }
+
+    suspend fun updateBlindSpotAction(subjectKey: String, action: String, snoozedUntil: String? = null) {
+        enqueueSecondLookOperation(JSONObject()
+            .put("kind", "blind_spot_action")
+            .put("subject_key", subjectKey)
+            .put("action", action)
+            .put("snoozed_until", snoozedUntil ?: JSONObject.NULL))
+        updateCachedBlindSpotAction(subjectKey)
+        syncSecondLookOperations()
+    }
+
+    suspend fun updatePhotoViewReview(photoId: String, checked: Boolean, viewTags: List<String>) {
+        enqueueSecondLookOperation(JSONObject()
+            .put("kind", "photo_review")
+            .put("photo_id", photoId)
+            .put("checked", checked)
+            .put("view_tags", JSONArray(viewTags.distinct())))
+        updateCachedPhotoViewReview(photoId, checked, viewTags.distinct())
+        syncSecondLookOperations()
+    }
+
+    suspend fun loadSecondLook(): SecondLookSnapshot {
+        syncSecondLookOperations()
+        return try {
+            api.getSecondLookJson().also {
+                inatUpdatePreferences.edit().putString(secondLookSnapshotKey(), it).apply()
+            }.let(::parseSecondLookSnapshot)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            cachedSecondLook() ?: throw error
+        }
+    }
+
+    suspend fun decideSecondLook(candidate: SecondLookCandidate, decision: String, question: String = "") {
+        val operationId = UUID.randomUUID().toString()
+        enqueueSecondLookOperation(JSONObject()
+            .put("kind", "decision")
+            .put("candidate_id", candidate.id)
+            .put("operation_id", operationId)
+            .put("expected_revision", candidate.relatedRevision ?: JSONObject.NULL)
+            .put("decision", decision)
+            .put("question", question))
+        inatUpdatePreferences.edit().putString(
+            secondLookSnapshotKey(),
+            runCatching {
+                val root = JSONObject(inatUpdatePreferences.getString(secondLookSnapshotKey(), null) ?: "{}")
+                val rows = root.optJSONArray("candidates") ?: JSONArray()
+                val next = JSONArray()
+                repeat(rows.length()) { index ->
+                    val row = rows.optJSONObject(index) ?: return@repeat
+                    if (row.optString("id") != candidate.id) next.put(row)
+                }
+                root.put("candidates", next).toString()
+            }.getOrNull() ?: "{}",
+        ).apply()
+        syncSecondLookOperations()
+    }
+
+    suspend fun createResearchQuestion(
+        question: String,
+        photoId: String,
+        observationId: String?,
+        hikeId: String?,
+        withdrawConfirmation: Boolean,
+    ) {
+        enqueueSecondLookOperation(JSONObject()
+            .put("kind", "create")
+            .put("operation_id", UUID.randomUUID().toString())
+            .put("question_id", UUID.randomUUID().toString())
+            .put("question", question)
+            .put("photo_id", photoId)
+            .put("observation_id", observationId ?: JSONObject.NULL)
+            .put("hike_id", hikeId ?: JSONObject.NULL)
+            .put("withdraw_confirmation", withdrawConfirmation))
+        syncSecondLookOperations()
+    }
+
+    suspend fun updateResearchQuestion(
+        questionId: String,
+        action: String,
+        photoId: String? = null,
+        note: String = "",
+        snoozedUntil: String? = null,
+    ) {
+        enqueueSecondLookOperation(JSONObject()
+            .put("kind", "update")
+            .put("operation_id", UUID.randomUUID().toString())
+            .put("question_id", questionId)
+            .put("action", action)
+            .put("photo_id", photoId ?: JSONObject.NULL)
+            .put("note", note)
+            .put("snoozed_until", snoozedUntil ?: JSONObject.NULL))
+        syncSecondLookOperations()
+    }
+
+    suspend fun syncSecondLookOperations() {
+        if (api.authAccount == null) return
+        val key = secondLookOperationsKey()
+        val queued = runCatching { JSONArray(inatUpdatePreferences.getString(key, "[]")) }.getOrNull() ?: JSONArray()
+        val remaining = JSONArray()
+        repeat(queued.length()) { index ->
+            val operation = queued.optJSONObject(index) ?: return@repeat
+            try {
+                when (operation.optString("kind")) {
+                    "decision" -> api.decideSecondLookJson(SecondLookDecision(
+                        candidateId = operation.optString("candidate_id"),
+                        operationId = operation.optString("operation_id"),
+                        expectedRevision = operation.optString("expected_revision").takeIf(String::isNotBlank),
+                        decision = operation.optString("decision"),
+                        question = operation.optString("question"),
+                    ))
+                    "create" -> api.createResearchQuestionJson(
+                        operationId = operation.optString("operation_id"),
+                        questionId = operation.optString("question_id"),
+                        question = operation.optString("question"),
+                        photoId = operation.optString("photo_id").takeIf(String::isNotBlank),
+                        observationId = operation.optString("observation_id").takeIf(String::isNotBlank),
+                        hikeId = operation.optString("hike_id").takeIf(String::isNotBlank),
+                        withdrawConfirmation = operation.optBoolean("withdraw_confirmation"),
+                    )
+                    "update" -> api.updateResearchQuestionJson(
+                        questionId = operation.optString("question_id"),
+                        operationId = operation.optString("operation_id"),
+                        action = operation.optString("action"),
+                        photoId = operation.optString("photo_id").takeIf(String::isNotBlank),
+                        note = operation.optString("note"),
+                        snoozedUntil = operation.optString("snoozed_until").takeIf(String::isNotBlank),
+                    )
+                    "blind_spot_action" -> api.updateBlindSpotActionJson(
+                        subjectKey = operation.optString("subject_key"),
+                        action = operation.optString("action"),
+                        snoozedUntil = operation.optString("snoozed_until").takeUnless { it.isBlank() || it == "null" },
+                    )
+                    "photo_review" -> {
+                        val tags = operation.optJSONArray("view_tags") ?: JSONArray()
+                        api.updatePhotoViewReviewJson(
+                            photoId = operation.optString("photo_id"),
+                            checked = operation.optBoolean("checked"),
+                            viewTags = List(tags.length()) { tagIndex -> tags.optString(tagIndex) },
+                        )
+                    }
+                    else -> remaining.put(operation)
+                }
+            } catch (error: ApiException) {
+                if (error.statusCode !in setOf(404, 409)) remaining.put(operation)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                remaining.put(operation)
+                return@repeat
+            }
+        }
+        inatUpdatePreferences.edit().putString(key, remaining.toString()).apply()
+    }
+
+    private fun enqueueSecondLookOperation(operation: JSONObject) {
+        val key = secondLookOperationsKey()
+        val current = runCatching { JSONArray(inatUpdatePreferences.getString(key, "[]")) }.getOrNull() ?: JSONArray()
+        val kind = operation.optString("kind")
+        val identity = when (kind) {
+            "blind_spot_action" -> operation.optString("subject_key")
+            "photo_review" -> operation.optString("photo_id")
+            "decision" -> operation.optString("candidate_id")
+            else -> ""
+        }
+        val remaining = JSONArray()
+        repeat(current.length()) { index ->
+            val existing = current.optJSONObject(index) ?: return@repeat
+            val existingIdentity = when (kind) {
+                "blind_spot_action" -> existing.optString("subject_key")
+                "photo_review" -> existing.optString("photo_id")
+                "decision" -> existing.optString("candidate_id")
+                else -> ""
+            }
+            if (existing.optString("kind") != kind || identity.isBlank() || existingIdentity != identity) {
+                remaining.put(existing)
+            }
+        }
+        remaining.put(operation)
+        inatUpdatePreferences.edit().putString(key, remaining.toString()).apply()
+    }
+
+    private fun updateCachedBlindSpotAction(subjectKey: String) {
+        val key = blindSpotsSnapshotKey()
+        val raw = inatUpdatePreferences.getString(key, null) ?: return
+        runCatching {
+            val root = JSONObject(raw)
+            val rows = root.optJSONArray("suggestions") ?: JSONArray()
+            val remaining = JSONArray()
+            repeat(rows.length()) { index ->
+                val row = rows.optJSONObject(index) ?: return@repeat
+                if (row.optString("subject_key") != subjectKey) remaining.put(row)
+            }
+            root.put("suggestions", remaining)
+            inatUpdatePreferences.edit().putString(key, root.toString()).apply()
+        }
+    }
+
+    private fun updateCachedPhotoViewReview(photoId: String, checked: Boolean, tags: List<String>) {
+        val key = blindSpotsSnapshotKey()
+        val raw = inatUpdatePreferences.getString(key, null) ?: return
+        runCatching {
+            val root = JSONObject(raw)
+            val rows = root.optJSONArray("suggestions") ?: JSONArray()
+            repeat(rows.length()) { index ->
+                val suggestion = rows.optJSONObject(index) ?: return@repeat
+                val photos = suggestion.optJSONArray("photos") ?: JSONArray()
+                repeat(photos.length()) { photoIndex ->
+                    val photo = photos.optJSONObject(photoIndex) ?: return@repeat
+                    if (photo.optString("id") == photoId) {
+                        photo.put("checked", checked).put("view_tags", JSONArray(tags))
+                    }
+                }
+            }
+            inatUpdatePreferences.edit().putString(key, root.toString()).apply()
+        }
+    }
+
+    suspend fun startInatUpdateCheck(): InatUpdateJob {
+        syncInatUpdateDecisions()
+        return saveInatUpdateJob(api.startInatUpdateCheckJson())
+    }
+
+    suspend fun continueInatUpdateCheck(jobId: String): InatUpdateJob {
+        syncInatUpdateDecisions()
+        return saveInatUpdateJob(api.continueInatUpdateCheckJson(jobId))
+    }
+
+    suspend fun decideInatUpdate(
+        item: InatUpdateItem,
+        decision: String,
+        jobId: String,
+    ): InatUpdateJob? {
+        val operationId = UUID.randomUUID().toString()
+        return try {
+            api.decideInatUpdateJson(jobId, item.observationId, operationId, decision)
+            val updated = api.getInatUpdateCheckJson(jobId)
+            saveInatUpdateJob(updated)
+        } catch (error: ApiException) {
+            if (error.statusCode in 400..499 && error.statusCode !in setOf(401, 408, 429)) throw error
+            enqueueInatDecision(jobId, item.observationId, operationId, decision)
+            markCachedInatDecision(item.observationId, decision)
+        } catch (_: IOException) {
+            enqueueInatDecision(jobId, item.observationId, operationId, decision)
+            markCachedInatDecision(item.observationId, decision)
+        }
+    }
+
+    suspend fun syncInatUpdateDecisions() {
+        if (api.authAccount == null) return
+        val key = inatDecisionQueueKey()
+        val queued = runCatching { JSONArray(inatUpdatePreferences.getString(key, "[]")) }.getOrNull() ?: JSONArray()
+        val remaining = JSONArray()
+        repeat(queued.length()) { index ->
+            val operation = queued.optJSONObject(index) ?: return@repeat
+            try {
+                api.decideInatUpdateJson(
+                    operation.optString("job_id"),
+                    operation.optString("observation_id"),
+                    operation.optString("operation_id"),
+                    operation.optString("decision"),
+                )
+                val jobId = operation.optString("job_id")
+                if (jobId.isNotBlank()) {
+                    runCatching { saveInatUpdateJob(api.getInatUpdateCheckJson(jobId)) }
+                }
+            } catch (error: ApiException) {
+                if (error.statusCode == 409 || error.statusCode == 404) {
+                    val jobId = operation.optString("job_id")
+                    if (jobId.isNotBlank()) runCatching { saveInatUpdateJob(api.getInatUpdateCheckJson(jobId)) }
+                } else {
+                    remaining.put(operation)
+                    return@repeat
+                }
+            } catch (_: IOException) {
+                remaining.put(operation)
+                return@repeat
+            }
+        }
+        inatUpdatePreferences.edit().putString(key, remaining.toString()).apply()
+    }
+
+    fun pendingInatUpdateDecisionCount(): Int =
+        runCatching { JSONArray(inatUpdatePreferences.getString(inatDecisionQueueKey(), "[]")).length() }.getOrDefault(0)
+
+    private fun enqueueInatDecision(jobId: String, observationId: String, operationId: String, decision: String) {
+        val key = inatDecisionQueueKey()
+        val current = runCatching { JSONArray(inatUpdatePreferences.getString(key, "[]")) }.getOrNull() ?: JSONArray()
+        current.put(JSONObject()
+            .put("job_id", jobId)
+            .put("observation_id", observationId)
+            .put("operation_id", operationId)
+            .put("decision", decision))
+        inatUpdatePreferences.edit().putString(key, current.toString()).apply()
+    }
+
+    private fun markCachedInatDecision(observationId: String, decision: String): InatUpdateJob? {
+        val raw = inatUpdatePreferences.getString(inatJobKey(), null) ?: return null
+        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val rows = root.optJSONArray("results") ?: JSONArray()
+        val next = JSONArray()
+        repeat(rows.length()) { index ->
+            val item = rows.optJSONObject(index) ?: return@repeat
+            if (item.optString("observation_id") != observationId || decision == "keep_mine") {
+                next.put(item)
+            } else if (decision == "review_later") {
+                item.put("state", "review_later")
+                next.put(item)
+            } else {
+                item.put("state", "pending_accept")
+                next.put(item)
+            }
+        }
+        root.put("results", next)
+        return saveInatUpdateJob(root.toString())
+    }
+
+    private fun saveInatUpdateJob(raw: String): InatUpdateJob {
+        inatUpdatePreferences.edit().putString(inatJobKey(), raw).apply()
+        return parseInatUpdateJob(raw) ?: throw IOException("The iNaturalist update check returned invalid data.")
+    }
+
+    private fun parseInatUpdateJob(raw: String): InatUpdateJob? = runCatching {
+        val root = JSONObject(raw)
+        val results = root.optJSONArray("results") ?: JSONArray()
+        val items = buildList {
+            repeat(results.length()) { index ->
+                val row = results.optJSONObject(index) ?: return@repeat
+                val local = row.optJSONObject("local") ?: JSONObject()
+                val remote = row.optJSONObject("inat")
+                val grouped = row.optJSONArray("grouped_local_records") ?: JSONArray()
+                val groupedPhotos = buildList {
+                    repeat(grouped.length()) { groupIndex ->
+                        val entry = grouped.optJSONObject(groupIndex) ?: return@repeat
+                        val photoId = entry.optString("photo_id")
+                        if (photoId.isNotBlank()) add(InatGroupedPhoto(photoId, entry.optString("photo_url")))
+                    }
+                }
+                add(InatUpdateItem(
+                    observationId = row.optString("observation_id"),
+                    inatObservationId = row.optLong("inat_observation_id"),
+                    state = row.optString("state", "open"),
+                    changeKind = row.optString("change_kind", "different_taxon"),
+                    photoId = row.optString("photo_id"),
+                    photoUrl = row.optString("photo_url"),
+                    outingTitle = row.optString("outing_title", "Everyday sightings"),
+                    outingDate = row.optString("outing_date"),
+                    local = InatUpdateLocal(
+                        taxonId = local.optLong("taxon_id").takeIf { !local.isNull("taxon_id") },
+                        commonName = local.optString("common_name"),
+                        scientificName = local.optString("scientific_name"),
+                        rank = local.optString("rank"),
+                        updatedAt = local.optString("updated_at"),
+                    ),
+                    inat = remote?.let { value -> InatUpdateTaxon(
+                        taxonId = value.optLong("taxon_id"),
+                        commonName = value.optString("common_name"),
+                        scientificName = value.optString("scientific_name"),
+                        rank = value.optString("rank"),
+                        communityTaxonId = value.optLong("community_taxon_id").takeIf { !value.isNull("community_taxon_id") },
+                        qualityGrade = value.optString("quality_grade"),
+                        observationUpdatedAt = value.optString("observation_updated_at"),
+                        uri = value.optString("uri"),
+                    ) },
+                    groupedPhotoIds = buildList {
+                        repeat(grouped.length()) { groupIndex ->
+                            grouped.optJSONObject(groupIndex)?.optString("photo_id")
+                                ?.takeIf(String::isNotBlank)?.let(::add)
+                        }
+                    },
+                    groupedPhotos = groupedPhotos,
+                ))
+            }
+        }
+        InatUpdateJob(
+            id = root.optString("id"),
+            status = root.optString("status", "running"),
+            checkedCount = root.optInt("checked_count"),
+            totalCount = root.optInt("total_count"),
+            lastSuccessfulCheckAt = root.optString("last_successful_check_at").takeIf(String::isNotBlank),
+            error = root.optString("error").takeIf { !root.isNull("error") && it.isNotBlank() },
+            results = items,
+        )
+    }.getOrNull()
+
+    private fun inatUpdateStorageScope(): String =
+        accountStoragePreferences.getString("owner_scope", null) ?: fieldChecklistOwnerScope()
+
+    private fun inatJobKey() = "job:${inatUpdateStorageScope()}"
+    private fun inatDecisionQueueKey() = "decisions:${inatUpdateStorageScope()}"
+    private fun secondLookSnapshotKey() = "second-look:${inatUpdateStorageScope()}"
+    private fun secondLookOperationsKey() = "second-look-operations:${inatUpdateStorageScope()}"
+    private fun blindSpotsSnapshotKey() = "blind-spots:${inatUpdateStorageScope()}"
+    private fun trailMedalHistoryKey() = "trail-medal-history:${inatUpdateStorageScope()}"
+
+    private fun yearbookKey(periodType: String, periodStart: String) =
+        "yearbook:" + inatUpdateStorageScope() + ":" + periodType + ":" + periodStart
+
+    private fun yearbookPendingKey(periodType: String, periodStart: String) =
+        "yearbook-pending:" + inatUpdateStorageScope() + ":" + periodType + ":" + periodStart
+
     private fun fieldChecklistOwnerScope(): String =
         api.authAccount?.subject?.takeIf(String::isNotBlank) ?: "local"
+
+    private fun parseSyncedFieldChecklists(root: JSONObject): List<FieldChecklist> {
+        val rows = root.optJSONArray("checklists") ?: return emptyList()
+        return buildList {
+            repeat(rows.length()) { rowIndex ->
+                val row = rows.optJSONObject(rowIndex) ?: return@repeat
+                if (!row.isNull("deleted_at")) return@repeat
+                val id = row.optString("id").trim()
+                val title = row.optString("title").trim()
+                val kind = FieldChecklistKind.fromStorageValue(row.optString("kind")) ?: return@repeat
+                if (id.isBlank() || title.isBlank()) return@repeat
+                val entriesJson = row.optJSONArray("entries") ?: JSONArray()
+                val entries = buildList {
+                    repeat(entriesJson.length()) { entryIndex ->
+                        val entry = entriesJson.optJSONObject(entryIndex) ?: return@repeat
+                        if (!entry.isNull("deleted_at")) return@repeat
+                        val referenceId = entry.optString("reference_id").trim()
+                        val name = entry.optString("name").trim()
+                        val entryId = entry.optString("id").trim()
+                        if (referenceId.isBlank() || name.isBlank() || entryId.isBlank()) return@repeat
+                        add(
+                            FieldChecklistEntry(
+                                referenceId = referenceId,
+                                name = name,
+                                scientificName = entry.optString("scientific_name"),
+                                taxonId = entry.optLong("taxon_id").takeIf { !entry.isNull("taxon_id") && it > 0 },
+                                id = entryId,
+                                revision = entry.optLong("revision", 1),
+                            ),
+                        )
+                    }
+                }
+                add(FieldChecklist(id, title, kind, entries, row.optLong("revision", 1)))
+            }
+        }
+    }
+
+    private fun migrationMatches(source: List<FieldChecklist>, remote: List<FieldChecklist>): Boolean {
+        val remoteById = remote.associateBy { it.id }
+        return source.all { original ->
+            val found = remoteById[original.id] ?: return@all false
+            if (found.kind != original.kind || found.title != original.title) return@all false
+            val remoteEntries = found.entries.associateBy { it.id }
+            original.entries.all { entry ->
+                val foundEntry = remoteEntries[entry.id] ?: return@all false
+                foundEntry.referenceId == entry.referenceId && foundEntry.name == entry.name &&
+                    foundEntry.scientificName == entry.scientificName && foundEntry.taxonId == entry.taxonId
+            }
+        }
+    }
 
     suspend fun loadHikeLocations(stateCode: String): LoadResult<List<HikeLocation>> = loadWithCache(
         cacheFile = File(cacheDirectory, "hike-locations-${normalizeUsStateCode(stateCode)}.json"),
@@ -288,6 +1086,29 @@ class HikeJournalRepository(context: Context) {
         val longitude = location.longitude ?: throw IllegalArgumentException("${location.name} needs saved coordinates first.")
         return outdoorConditions.findNearbyRiverGauges(latitude, longitude)
     }
+
+    suspend fun loadBotanicalAtlas(
+        placeId: String,
+        year: Int? = null,
+        month: Int? = null,
+        taxonId: Long? = null,
+        phenophase: String? = null,
+        ecologyStatus: String? = null,
+        offset: Int = 0,
+    ): LoadResult<BotanicalAtlasSnapshot> {
+        val key = "$placeId|$year|$month|$taxonId|${phenophase.orEmpty()}|${ecologyStatus.orEmpty()}|$offset"
+        return loadWithCache(
+            cacheFile = File(cacheDirectory, "botanical-atlas-${key.hashCode()}.json"),
+            fetch = { api.getBotanicalAtlasJson(placeId, year, month, taxonId, phenophase, ecologyStatus, offset) },
+            parse = ::parseBotanicalAtlas,
+        )
+    }
+
+    suspend fun loadPersonalCoverage(hikeId: String): LoadResult<PersonalCoverage> = loadWithCache(
+        cacheFile = File(cacheDirectory, "personal-coverage-${hikeId.hashCode()}.json"),
+        fetch = { api.getPersonalCoverageJson(hikeId) },
+        parse = ::parsePersonalCoverage,
+    )
 
     fun removeRiverGauge(siteId: String) {
         riverGaugePreferences.removeCustom(siteId)
@@ -1296,7 +2117,12 @@ class HikeJournalRepository(context: Context) {
             .forEach(File::delete)
     }
 
-    suspend fun syncNow(): Boolean = FieldSyncEngine(appContext).drain()
+    suspend fun syncNow(): Boolean {
+        val drained = FieldSyncEngine(appContext).drain()
+        syncFieldChecklists()
+        syncInatUpdateDecisions()
+        return drained
+    }
 
     suspend fun syncPhotoNow(photoId: String): Boolean = FieldSyncEngine(appContext).drain(photoId)
 

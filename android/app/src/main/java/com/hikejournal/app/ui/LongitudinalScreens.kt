@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -67,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -124,6 +126,8 @@ internal fun PlaceProfileScreen(
     riverLoading: Boolean,
     onBack: () -> Unit,
     onOpenBriefing: () -> Unit,
+    onOpenBotanicalAtlas: () -> Unit,
+    onOpenPersonalCoverage: (String) -> Unit,
     onRiverPeriodChange: (Int) -> Unit,
     onOpenHike: (String) -> Unit,
     onOpenSpecies: (String) -> Unit,
@@ -240,6 +244,24 @@ internal fun PlaceProfileScreen(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.padding(top = 18.dp),
                         )
+                    }
+                }
+                item {
+                    FieldSection("BOTANICAL ATLAS", "Explore confirmed plant photos by approximate 100 m cell, season, and supporting evidence.") {
+                        TextButton(onClick = onOpenBotanicalAtlas) {
+                            Text("Open botanical atlas")
+                            Icon(Icons.Rounded.Explore, contentDescription = null, modifier = Modifier.padding(start = 5.dp).size(18.dp))
+                        }
+                    }
+                }
+                profile.visits.firstOrNull()?.let { latestVisit ->
+                    item {
+                        FieldSection("PERSONAL ROUTE COVERAGE", "Compare this outing with your earlier recorded routes. Verified mapped trail totals are unavailable here.") {
+                            TextButton(onClick = { onOpenPersonalCoverage(latestVisit.hikeId) }) {
+                                Text("View new ground from ${latestVisit.title}")
+                                Icon(Icons.AutoMirrored.Rounded.ArrowForward, contentDescription = null, modifier = Modifier.padding(start = 5.dp).size(18.dp))
+                            }
+                        }
                     }
                 }
                 item {
@@ -657,6 +679,7 @@ internal fun FieldBriefingScreen(
     onBack: () -> Unit,
     onOpenSightings: (BriefingItem) -> Unit,
     onLifeGroupsChanged: (List<String>) -> Unit,
+    onResearchQuestionAction: (String, String, String?) -> Unit = { _, _, _ -> },
 ) {
     var previewItem by remember { mutableStateOf<BriefingItem?>(null) }
     var selectedLifeGroups by rememberSaveable(briefing?.areaId, briefing?.targetDate) {
@@ -748,6 +771,50 @@ internal fun FieldBriefingScreen(
                         color = Moss,
                         trackColor = Line,
                     )
+                }
+            }
+            if (briefing.researchQuestions.isNotEmpty()) {
+                item {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp)) {
+                        Text("YOUR OPEN FIELD QUESTIONS", style = MaterialTheme.typography.labelMedium, color = TrailText)
+                        Text("Bring these observations back outside", style = MaterialTheme.typography.headlineSmall, color = Ink, modifier = Modifier.padding(top = 4.dp))
+                    }
+                }
+                items(briefing.researchQuestions, key = { "question:" + it.id }) { question ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        question.anchorPhotoThumbnailUrl.takeIf(String::isNotBlank)?.let { imageUrl ->
+                            AsyncImage(
+                                model = imageUrl,
+                                contentDescription = "Previous evidence photo",
+                                modifier = Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(4.dp)).background(Line),
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
+                        Text(question.question, style = MaterialTheme.typography.titleMedium, color = Ink)
+                        if (question.tentativeName.isNotBlank()) {
+                            Text(question.tentativeName, style = MaterialTheme.typography.bodySmall, color = TrailText)
+                        }
+                        if (question.evidence.isNotBlank()) {
+                            Text(question.evidence, style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                        }
+                        Text(
+                            if (question.status == "snoozed") "Snoozed · reopen to bring this question back." else "This private question is linked to your records here.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkMuted,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            if (question.status == "snoozed") {
+                                TextButton(onClick = { onResearchQuestionAction(question.id, "reopen", null) }) { Text("Reopen") }
+                            } else {
+                                TextButton(onClick = {
+                                    onResearchQuestionAction(question.id, "snooze", java.time.LocalDate.now().plusDays(14).toString())
+                                }) { Text("Snooze") }
+                                TextButton(onClick = { onResearchQuestionAction(question.id, "resolve", null) }) { Text("Resolve") }
+                            }
+                            TextButton(onClick = { onResearchQuestionAction(question.id, "dismiss", null) }) { Text("Dismiss") }
+                        }
+                    }
+                    HorizontalDivider(color = Line, modifier = Modifier.padding(horizontal = 20.dp))
                 }
             }
             visibleSections.forEach { section ->
@@ -1018,6 +1085,9 @@ internal fun HikeComparisonScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                 )
             }
+            comparison.routeOverlap?.let { overlap ->
+                item { RouteOverlapSection(overlap, comparison.hikeA.title, comparison.hikeB.title) }
+            }
             if (comparison.weatherA != null || comparison.weatherB != null) {
                 item {
                     FieldSection("CONDITIONS", "Historical weather summarized over each recorded hike interval.") {
@@ -1051,6 +1121,116 @@ internal fun HikeComparisonScreen(
                 }
             }
             item { Spacer(Modifier.height(60.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun RouteOverlapSection(overlap: com.hikejournal.app.data.RouteOverlap, titleA: String, titleB: String) {
+    var selectedSectionId by remember(overlap.segments) {
+        mutableStateOf(overlap.segments.firstOrNull()?.id)
+    }
+    FieldSection("ROUTE OVERLAP", "Recorded distance compared in both directions; repeated laps count as traveled distance.") {
+        if (!overlap.reliable || overlap.headlinePercent == null) {
+            Text(overlap.guidance, style = MaterialTheme.typography.bodyMedium, color = InkMuted)
+            return@FieldSection
+        }
+        Text("${overlap.headlinePercent.toInt()}% route overlap", style = MaterialTheme.typography.titleLarge, color = Ink)
+        Text(
+            "${titleA}: ${overlap.routeAMatchedMeters.metersAsMiles()} of ${overlap.routeALengthMeters.metersAsMiles()} miles matched (${overlap.routeAPercent?.toInt() ?: 0}%).  " +
+                "${titleB}: ${overlap.routeBMatchedMeters.metersAsMiles()} of ${overlap.routeBLengthMeters.metersAsMiles()} miles matched (${overlap.routeBPercent?.toInt() ?: 0}%).",
+            style = MaterialTheme.typography.bodySmall,
+            color = InkMuted,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        RouteOverlapSketch(overlap)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+            Text("■ Shared", color = Color(0xFF176B54), style = MaterialTheme.typography.labelSmall)
+            Text("■ ${titleA}", color = Color(0xFFB46C27), style = MaterialTheme.typography.labelSmall)
+            Text("■ ${titleB}", color = Color(0xFF4379A8), style = MaterialTheme.typography.labelSmall)
+            Text("┄ Unclear", color = Color(0xFF8D7254), style = MaterialTheme.typography.labelSmall)
+        }
+        if (overlap.segments.isNotEmpty()) {
+            Text("ROUTE SECTIONS", style = MaterialTheme.typography.labelSmall, color = InkMuted, modifier = Modifier.padding(top = 12.dp))
+            overlap.segments.forEach { segment ->
+                val title = when (segment.state) {
+                    "shared" -> "Shared section"
+                    "unclear" -> "Unclear section"
+                    else -> if (segment.route == "a") "$titleA only" else "$titleB only"
+                }
+                Row(
+                    Modifier.fillMaxWidth().clickable { selectedSectionId = segment.id }.padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(title, style = MaterialTheme.typography.bodyMedium, color = if (selectedSectionId == segment.id) TrailText else Ink)
+                    Text("${segment.distanceMeters.metersAsMiles()} mi", style = MaterialTheme.typography.labelMedium, color = InkMuted)
+                }
+                HorizontalDivider(color = Line)
+            }
+            overlap.segments.firstOrNull { it.id == selectedSectionId }?.let { segment ->
+                Text(
+                    "${segment.distanceMeters.metersAsMiles()} miles recorded along this ${segment.state} section.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = InkMuted,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (segment.nearbyPhotos.isEmpty()) {
+                    Text("No geotagged photo evidence was recorded near this section.", style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                } else {
+                    segment.nearbyPhotos.forEach { photo ->
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AsyncImage(
+                                model = photo.url,
+                                contentDescription = "Photo near route section",
+                                modifier = Modifier.size(54.dp).clip(RoundedCornerShape(4.dp)),
+                            )
+                            Column(Modifier.padding(start = 10.dp)) {
+                                Text(photo.speciesNames.joinToString().ifBlank { photo.caption.ifBlank { "Journal photo" } }, style = MaterialTheme.typography.bodySmall, color = Ink)
+                                Text("${photo.distanceMeters.toInt()} m from route", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun Double.metersAsMiles(): String = String.format(Locale.US, "%.1f", this / 1609.344)
+
+@Composable
+private fun RouteOverlapSketch(overlap: com.hikejournal.app.data.RouteOverlap) {
+    val points = overlap.segments.flatMap { it.coordinates }
+    if (points.isEmpty()) return
+    val minLat = points.minOf { it.latitude }
+    val maxLat = points.maxOf { it.latitude }
+    val minLng = points.minOf { it.longitude }
+    val maxLng = points.maxOf { it.longitude }
+    val latRange = (maxLat - minLat).coerceAtLeast(0.00001)
+    val lngRange = (maxLng - minLng).coerceAtLeast(0.00001)
+    Canvas(Modifier.fillMaxWidth().height(180.dp).padding(vertical = 8.dp)) {
+        overlap.segments.forEach { segment ->
+            if (segment.coordinates.size < 2) return@forEach
+            val path = Path()
+            segment.coordinates.forEachIndexed { index, point ->
+                val x = ((point.longitude - minLng) / lngRange).toFloat() * size.width
+                val y = size.height - ((point.latitude - minLat) / latRange).toFloat() * size.height
+                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            val color = when (segment.state) {
+                "shared" -> Color(0xFF176B54)
+                "unclear" -> Color(0xFF8D7254)
+                else -> if (segment.route == "a") Color(0xFFB46C27) else Color(0xFF4379A8)
+            }
+            drawPath(
+                path,
+                color,
+                style = Stroke(
+                    width = 5f,
+                    pathEffect = if (segment.state == "unclear") androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(10f, 7f)) else null,
+                ),
+            )
         }
     }
 }

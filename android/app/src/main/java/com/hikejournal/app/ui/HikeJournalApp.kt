@@ -76,6 +76,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.Add
@@ -211,6 +212,7 @@ import com.hikejournal.app.data.RiverGauge
 import com.hikejournal.app.data.SpeciesRecord
 import com.hikejournal.app.data.SpeciesLabel
 import com.hikejournal.app.data.SyncAttention
+import com.hikejournal.app.data.SignOutReview
 import com.hikejournal.app.data.TrailOverlayDefinition
 import com.hikejournal.app.data.UnitedStates
 import com.hikejournal.app.data.detectCurrentUsState
@@ -411,6 +413,11 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
     var settingsOpen by remember { mutableStateOf(false) }
     var placeBrowserOpen by remember { mutableStateOf(false) }
     var badgesOpen by remember { mutableStateOf(false) }
+    var yearbookOpen by rememberSaveable { mutableStateOf(false) }
+    var yearbookPeriodType by rememberSaveable { mutableStateOf("month") }
+    var yearbookPeriodStart by rememberSaveable {
+        mutableStateOf(java.time.LocalDate.now().withDayOfMonth(1).minusMonths(1).toString())
+    }
     var comparisonBaseHike by remember { mutableStateOf<Hike?>(null) }
     var selectedPhoto by remember { mutableStateOf<Photo?>(null) }
     var directReviewItem by remember { mutableStateOf<ReviewItem?>(null) }
@@ -588,6 +595,7 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
             pendingUpload.isNotEmpty() ||
             pendingHikeDelete != null || createEntryOpen || creatingHike || editingHike != null || badgesOpen || state.journal != null ||
             state.speciesDetail != null || state.isSpeciesDetailLoading || state.questMapQuest != null ||
+            state.botanicalAtlas != null || state.personalCoverage != null ||
             state.longitudinalDestination != null,
     ) {
         when {
@@ -613,6 +621,7 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                 selectedRouteUri = null
             }
             badgesOpen -> badgesOpen = false
+            yearbookOpen -> yearbookOpen = false
             state.questMapQuest != null -> viewModel.closeQuestSightingsMap()
             state.speciesDetail != null || state.isSpeciesDetailLoading -> {
                 speciesBrowseContext = null
@@ -623,6 +632,8 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                 viewModel.closeHikeComparison()
             }
             state.longitudinalDestination == LongitudinalDestination.FieldBriefing -> viewModel.closeFieldBriefing()
+            state.longitudinalDestination == LongitudinalDestination.BotanicalAtlas || state.botanicalAtlas != null -> viewModel.closeBotanicalAtlas()
+            state.longitudinalDestination == LongitudinalDestination.PersonalCoverage || state.personalCoverage != null -> viewModel.closePersonalCoverage()
             state.longitudinalDestination == LongitudinalDestination.PlaceProfile -> closePlaceProfile()
             state.hikeComparison != null -> viewModel.closeHikeComparison()
             state.fieldBriefing != null -> viewModel.closeFieldBriefing()
@@ -646,6 +657,10 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
         }
     }
 
+    LaunchedEffect(yearbookOpen, yearbookPeriodType, yearbookPeriodStart) {
+        if (yearbookOpen) viewModel.loadYearbook(yearbookPeriodType, yearbookPeriodStart)
+    }
+
     val screenKey = when {
         trackingVisible && trackingUi != null -> "tracking:${trackingUi.sessionId}"
         hikeMapRequest != null -> "hike-map:${hikeMapRequest?.hike?.id}:${hikeMapRequest?.focusedPhoto?.id}"
@@ -654,9 +669,14 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
         state.hikeComparison != null || state.longitudinalDestination == LongitudinalDestination.Comparison -> "comparison"
         state.fieldBriefing != null || state.longitudinalDestination == LongitudinalDestination.FieldBriefing ->
             "briefing:${state.fieldBriefing?.targetDate ?: "loading"}"
+        state.botanicalAtlas != null || state.longitudinalDestination == LongitudinalDestination.BotanicalAtlas ->
+            "botanical-atlas:${state.placeProfile?.locationId ?: "loading"}"
+        state.personalCoverage != null || state.longitudinalDestination == LongitudinalDestination.PersonalCoverage ->
+            "personal-coverage:${state.personalCoverage?.hikeId ?: "loading"}"
         state.placeProfile != null || state.longitudinalDestination == LongitudinalDestination.PlaceProfile ->
             "place:${state.placeProfile?.locationId ?: placeProfileLoadingTarget?.id ?: "loading"}"
         state.journal != null -> "journal:${state.journal?.id}"
+        yearbookOpen -> "yearbook"
         badgesOpen -> "badges"
         else -> destination.name
     }
@@ -768,6 +788,26 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     onBack = viewModel::closeFieldBriefing,
                     onOpenSightings = viewModel::openBriefingSightingsMap,
                     onLifeGroupsChanged = viewModel::filterFieldBriefing,
+                    onResearchQuestionAction = { id, action, until ->
+                        viewModel.updateResearchQuestion(id, action, until)
+                    },
+                )
+                key.startsWith("botanical-atlas:") -> BotanicalAtlasScreen(
+                    placeName = state.placeProfile?.name.orEmpty(),
+                    snapshot = state.botanicalAtlas,
+                    loading = state.isLongitudinalLoading,
+                    offline = state.isOffline,
+                    errorMessage = state.error,
+                    onBack = viewModel::closeBotanicalAtlas,
+                    onFilter = viewModel::loadBotanicalAtlas,
+                )
+                key.startsWith("personal-coverage:") -> PersonalCoverageScreen(
+                    placeName = state.coveragePlaceName,
+                    coverage = state.personalCoverage,
+                    loading = state.isLongitudinalLoading,
+                    offline = state.isOffline,
+                    errorMessage = state.error,
+                    onBack = viewModel::closePersonalCoverage,
                 )
                 key.startsWith("place:") -> {
                     val currentPlaceId = state.placeProfile?.locationId
@@ -804,6 +844,8 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                         riverLoading = state.isRiverGaugeLoading,
                         onBack = ::closePlaceProfile,
                         onOpenBriefing = { viewModel.openFieldBriefing(currentPlaceId) },
+                        onOpenBotanicalAtlas = { viewModel.openBotanicalAtlas(currentPlaceId) },
+                        onOpenPersonalCoverage = { hikeId -> viewModel.openPersonalCoverage(hikeId, state.placeProfile?.name.orEmpty()) },
                         onRiverPeriodChange = viewModel::setPlaceRiverPeriod,
                         onOpenHike = { hikeId ->
                             closePlaceProfile()
@@ -903,12 +945,26 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     onBack = { badgesOpen = false },
                     onRefresh = { viewModel.loadBadgeProgress(force = true) },
                 )
+                key == "yearbook" -> YearbookScreen(
+                    periodType = yearbookPeriodType,
+                    periodStart = yearbookPeriodStart,
+                    snapshot = state.yearbook,
+                    loading = state.isYearbookLoading,
+                    onBack = { yearbookOpen = false },
+                    onPeriodChange = { type, start ->
+                        yearbookPeriodType = type
+                        yearbookPeriodStart = start
+                    },
+                    onSaveEdits = viewModel::saveYearbookEdits,
+                )
                 destination == TopDestination.Species -> SpeciesIndexScreen(
                     species = state.species,
                     hikes = state.hikes,
                     locations = state.hikeLocations,
                     locationsLoading = state.isHikeLocationsLoading,
                     fieldChecklists = state.fieldChecklists,
+                    unassignedFieldChecklists = state.unassignedFieldChecklists,
+                    unassignedChecklistNeedsReview = state.unassignedChecklistNeedsReview,
                     discoveryAreas = state.discoveryAreas,
                     nearbySpecies = state.nearbySpecies,
                     quests = state.speciesQuests,
@@ -931,6 +987,7 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     onCreateChecklist = viewModel::createFieldChecklist,
                     onUpdateChecklist = viewModel::updateFieldChecklist,
                     onDeleteChecklist = viewModel::deleteFieldChecklist,
+                    onAdoptUnassignedChecklists = viewModel::adoptUnassignedFieldChecklists,
                     searchChecklistSpecies = viewModel::searchFieldChecklistSpecies,
                     onLoadNearby = viewModel::loadNearbySpecies,
                     onSaveQuest = { title, hikeId, focusIds, onSaved ->
@@ -952,6 +1009,22 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                         speciesBrowseContext = SpeciesBrowseContext(filteredSpecies, context)
                         viewModel.openSpecies(key)
                     },
+                    inatUpdateJob = state.inatUpdateJob,
+                    inatUpdateLoading = state.isInatUpdateLoading,
+                    pendingInatDecisionCount = state.pendingInatUpdateDecisionCount,
+                    onStartInatUpdateCheck = viewModel::startInatUpdateCheck,
+                    onContinueInatUpdateCheck = viewModel::continueInatUpdateCheck,
+                    onDecideInatUpdate = viewModel::decideInatUpdate,
+                    onDecideInatUpdateBatch = viewModel::decideInatUpdateBatch,
+                    onConnectInat = viewModel::connectInat,
+                    blindSpotsSnapshot = state.blindSpotsSnapshot,
+                    blindSpotsLoading = state.isBlindSpotsLoading,
+                    pendingBlindSpotOperationCount = state.pendingSecondLookOperationCount,
+                    onLoadBlindSpots = viewModel::loadBlindSpots,
+                    onRefreshBlindSpots = viewModel::loadBlindSpots,
+                    onBlindSpotAction = viewModel::updateBlindSpotAction,
+                    onPhotoViewReview = viewModel::updatePhotoViewReview,
+                    onCreateResearchQuestion = viewModel::createResearchQuestion,
                 )
                 destination == TopDestination.Review -> SpeciesReviewScreen(
                     queue = state.reviewQueue,
@@ -975,6 +1048,14 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     pendingReviewDecisionCount = state.syncStatus.pendingReviewDecisionCount,
                     reviewDecisionAttentionCount = state.syncStatus.reviewDecisionAttentionCount,
                     onRetryReviewDecisionSync = viewModel::retrySyncAttention,
+                    secondLookSnapshot = state.secondLookSnapshot,
+                    secondLookLoading = state.isSecondLookLoading,
+                    pendingSecondLookOperationCount = state.pendingSecondLookOperationCount,
+                    onOpenSecondLook = viewModel::loadSecondLook,
+                    onRefreshSecondLook = viewModel::loadSecondLook,
+                    onSecondLookDecision = viewModel::decideSecondLook,
+                    onResearchQuestionAction = viewModel::updateResearchQuestion,
+                    onCreateResearchQuestion = viewModel::createResearchQuestion,
                 )
                 destination == TopDestination.Publish -> PublishingScreen(
                     queue = state.publishQueue,
@@ -1011,6 +1092,10 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                         )
                     },
                     onOpenHike = viewModel::openEncounterHike,
+                    onOpenMyCoverage = state.hikes
+                        .filter { !it.isStandalone && it.routeSegments.isNotEmpty() }
+                        .maxByOrNull { it.hikeDate }
+                        ?.let { hike -> { viewModel.openPersonalCoverage(hike.id, hike.locationName.ifBlank { "Your recorded routes" }) } },
                     onOpenPhoto = { sighting ->
                         openingMapPhotoId = sighting.id
                         viewModel.openEncounterPhoto(sighting.hikeId, sighting.id) { photo ->
@@ -1039,6 +1124,12 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     onBadges = {
                         badgesOpen = true
                         viewModel.loadBadgeProgress()
+                    },
+                    onYearbook = {
+                        val lastMonth = java.time.LocalDate.now().withDayOfMonth(1).minusMonths(1)
+                        yearbookPeriodType = "month"
+                        yearbookPeriodStart = lastMonth.toString()
+                        yearbookOpen = true
                     },
                     onSync = viewModel::syncNow,
                     onRetrySync = viewModel::retrySyncAttention,
@@ -1080,6 +1171,7 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
             hikeMapRequest == null &&
             !(trackingVisible && activeTracking != null) &&
             !badgesOpen
+            && !yearbookOpen
         ) {
             TopNavigation(
                 selected = destination,
@@ -1487,6 +1579,15 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
         )
     }
 
+    state.signOutReview?.let { review ->
+        SignOutReviewDialog(
+            review = review,
+            onDismiss = viewModel::dismissSignOutReview,
+            onSyncNow = viewModel::syncAndSignOut,
+            onKeepLocal = viewModel::signOutAndKeepLocalWork,
+        )
+    }
+
     // Keep the reveal above the photo's direct ID review dialog when both open
     // together. Dismissing the reveal returns straight to the suggestion.
     state.celebration?.let { celebration ->
@@ -1671,6 +1772,7 @@ internal fun LibraryScreen(
     onSettings: () -> Unit,
     onPlanPlaces: () -> Unit,
     onBadges: () -> Unit,
+    onYearbook: () -> Unit,
     onSync: () -> Unit,
     onRetrySync: () -> Unit,
     onShowSyncAttention: () -> Unit,
@@ -1731,6 +1833,22 @@ internal fun LibraryScreen(
                 }
             }
             item { LibraryActionStrip(onPlanPlaces = onPlanPlaces, onBadges = onBadges) }
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column {
+                        Text("JOURNAL YEARBOOK", style = MaterialTheme.typography.labelSmall, color = Moss)
+                        Text("Last month, in the field", style = MaterialTheme.typography.bodyMedium, color = Ink)
+                    }
+                    TextButton(onClick = onYearbook) {
+                        Text("Open edition", color = Moss)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Moss, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
             tracking?.let { active ->
                 item(key = "active-hike:${active.sessionId}") {
                     ActiveHikeRow(tracking = active, onOpen = onOpenTracking)
@@ -2042,6 +2160,58 @@ private fun SyncStrip(
             queued > 0 && status.connected -> TextButton(onClick = onSync, enabled = !syncing) { Text("Sync now") }
         }
     }
+}
+
+@Composable
+private fun SignOutReviewDialog(
+    review: SignOutReview,
+    onDismiss: () -> Unit,
+    onSyncNow: () -> Unit,
+    onKeepLocal: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Review pending work before sign-out") },
+        text = {
+            Column(
+                modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(review.summary())
+                if (!review.canVerify) {
+                    Text(
+                        "Your local journal has been left untouched. Try again when its sync status can be read.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkMuted,
+                    )
+                }
+                review.workDetails.forEach { detail ->
+                    Text("• $detail", style = MaterialTheme.typography.bodySmall)
+                }
+                if (review.activeHike) {
+                    Text("• An active, paused, interrupted, or finalizing hike is saved here.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (review.stagedFiles > 0) {
+                    Text("• ${review.stagedFiles} local media or route file(s) are still staged.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (review.photoImportActive) {
+                    Text("• A photo import or foreground transfer is still running.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (review.maySignOut) {
+                    Text("Everything on this phone has synced. You can sign out now.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Stay signed in") } },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (review.connected && review.hasLocalWork) {
+                    Button(onClick = onSyncNow) { Text("Sync now") }
+                }
+                TextButton(onClick = onKeepLocal) { Text("Sign out and keep on this phone") }
+            }
+        },
+    )
 }
 
 @Composable

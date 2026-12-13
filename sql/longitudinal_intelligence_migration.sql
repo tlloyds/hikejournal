@@ -60,6 +60,8 @@ create table if not exists public.identification_events (
     owner_email text,
     taxon_id bigint,
     species_taxon_id bigint,
+    rank text,
+    iconic_taxon_name text,
     scientific_name text,
     common_name text,
     source text not null check (
@@ -221,17 +223,19 @@ begin
     if tg_op = 'INSERT'
        or old.taxon_id is distinct from new.taxon_id
        or old.species_taxon_id is distinct from new.species_taxon_id
+       or old.rank is distinct from new.rank
+       or old.iconic_taxon_name is distinct from new.iconic_taxon_name
        or old.scientific_name is distinct from new.scientific_name
        or old.common_name is distinct from new.common_name
        or old.identification_confidence is distinct from new.identification_confidence
        or old.identification_provenance is distinct from new.identification_provenance
        or old.status is distinct from new.status then
         insert into public.identification_events (
-            observation_id, owner_subject, owner_email, taxon_id, species_taxon_id,
+            observation_id, owner_subject, owner_email, taxon_id, species_taxon_id, rank, iconic_taxon_name,
             scientific_name, common_name, source, confidence, source_reference_id,
             actor, became_current, created_at
         ) values (
-            new.id, new.owner_subject, new.owner_email, new.taxon_id, new.species_taxon_id,
+            new.id, new.owner_subject, new.owner_email, new.taxon_id, new.species_taxon_id, new.rank, new.iconic_taxon_name,
             new.scientific_name, new.common_name,
             public.hikejournal_normalize_identification_source(new.identification_provenance),
             new.identification_confidence, new.inat_observation_id::text,

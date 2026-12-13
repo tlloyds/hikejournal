@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import date
+from datetime import UTC, date, datetime
 import logging
 from types import SimpleNamespace
 
@@ -24,10 +24,13 @@ from mobile_api import (
     SpeciesQuestInput,
     _build_species_payloads,
     _active_quest_focus_taxon_ids,
+    _briefing_research_questions,
     _hike_payload,
     _photo_payload,
     _mobile_inat_client,
     _publish_item_payload,
+    _advance_inat_update_job,
+    get_inat_update_check,
     _parse_picker_taken_at,
     _standalone_hike_payload,
     _review_candidates,
@@ -85,6 +88,388 @@ def test_field_briefing_uses_only_focused_targets_from_active_quests():
     ]
 
     assert _active_quest_focus_taxon_ids(quests) == {1, 4}
+
+
+def test_briefing_research_questions_are_place_scoped_and_hide_photo_coordinates(monkeypatch):
+    owner_id = "00000000-0000-4000-8000-000000000001"
+    questions = [
+        {
+            "id": "question-near",
+            "question": "Look under the leaf",
+            "status": "open",
+            "tentative_name": "Orchid",
+            "evidence": "Check the vein pattern",
+            "revisit_on": "2026-12-15",
+            "hike_id": "hike-at-place",
+            "anchor_photo_id": "photo-1",
+        },
+        {
+            "id": "question-far",
+            "question": "Inspect another plant",
+            "status": "open",
+            "hike_id": "hike-elsewhere",
+            "anchor_photo_id": "photo-2",
+        },
+    ]
+
+    class Query:
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def in_(self, *_args): return self
+        def order(self, *_args, **_kwargs): return self
+        def limit(self, *_args): return self
+        def execute(self): return SimpleNamespace(data=questions)
+
+    class Client:
+        def table(self, _name): return Query()
+
+    service = SimpleNamespace(
+        client=Client(),
+        repository=SimpleNamespace(decorate_media_row=lambda row: {
+            **row,
+            "public_url": "https://example.test/photo.jpg",
+            "thumbnail_url": "https://example.test/thumb.jpg",
+        }),
+    )
+    monkeypatch.setattr(
+        mobile_api,
+        "_second_look_photo_rows",
+        lambda *_args: {
+            "photo-1": {
+                "id": "photo-1", "hike_id": "hike-at-place", "taken_at": "2026-12-01",
+                "caption": "Old leaf", "lat": 28.1, "lng": -82.2,
+            },
+            "photo-2": {"id": "photo-2", "hike_id": "hike-elsewhere"},
+        },
+    )
+
+    result = _briefing_research_questions(
+        service,
+        owner_id=owner_id,
+        location_id="place-1",
+        place_hike_ids={"hike-at-place"},
+        area={"lat": 28.1, "lng": -82.2},
+        target_date=date(2026, 12, 13),
+        radius_km=10,
+    )
+
+    assert [item["id"] for item in result] == ["question-near"]
+    assert result[0]["anchor_photo"]["thumbnail_url"] == "https://example.test/thumb.jpg"
+    assert "lat" not in result[0]["anchor_photo"]
+    assert "lng" not in result[0]["anchor_photo"]
+
+
+def test_hike_comparison_includes_owner_visible_route_overlap(monkeypatch):
+    hike_a_id = "11111111-1111-4111-8111-111111111111"
+    hike_b_id = "22222222-2222-4222-8222-222222222222"
+
+    class Repository:
+        def get_mobile_hike_route_import(self, hike_id):
+            return {"track_geojson": {
+                "type": "LineString",
+                "coordinates": [[0, 0], [0.002, 0]],
+            }}
+
+        def list_photos(self, _hike_id):
+            return []
+
+    repository = Repository()
+    service = SimpleNamespace(repository=repository)
+    hikes = {
+        hike_a_id: {"id": hike_a_id, "title": "A", "hike_date": "2026-12-01", "distance_miles": 1},
+        hike_b_id: {"id": hike_b_id, "title": "B", "hike_date": "2026-12-02", "distance_miles": 1},
+    }
+    monkeypatch.setattr(mobile_api, "get_services", lambda: service)
+    monkeypatch.setattr(mobile_api, "_get_visible_hike", lambda _repo, hike_id: dict(hikes[hike_id]))
+    monkeypatch.setattr(mobile_api, "_dated_visible_observations", lambda _service: [])
+    monkeypatch.setattr(mobile_api, "_weather_payload", lambda *_args: None)
+
+    result = mobile_api.compare_hikes(hike_a_id, hike_b_id)
+
+    assert result["route_overlap"]["method_version"] == "route-overlap-v1"
+    assert result["route_overlap"]["headline_percent"] == 100.0
+    assert result["route_overlap"]["route_a"]["percent"] == 100.0
+
+
+def test_route_section_evidence_is_nearby_and_does_not_return_photo_coordinates():
+    overlap = {
+        "segments": [{
+            "id": "a:0",
+            "coordinates": [{"lat": 28.0, "lng": -82.0}, {"lat": 28.001, "lng": -82.0}],
+        }],
+    }
+    photos = {
+        "near": {
+            "id": "near", "lat": 28.0005, "lng": -82.0001,
+            "thumbnail_url": "https://example.test/thumb.jpg", "caption": "Flowering plant",
+            "taken_at": "2026-04-01",
+        },
+        "far": {"id": "far", "lat": 28.02, "lng": -82.0, "public_url": "https://example.test/far.jpg"},
+        "unlocated": {"id": "unlocated", "public_url": "https://example.test/unlocated.jpg"},
+    }
+
+    mobile_api._attach_route_section_photos(overlap, photos, {"near": ["Example plant"]})
+
+    assert [photo["id"] for photo in overlap["segments"][0]["nearby_photos"]] == ["near"]
+    evidence = overlap["segments"][0]["nearby_photos"][0]
+    assert evidence["species_names"] == ["Example plant"]
+    assert "lat" not in evidence and "lng" not in evidence
+
+
+def test_inat_update_check_fetches_grouped_post_once_and_keeps_all_local_photos(monkeypatch):
+    owner = "11111111-1111-4111-8111-111111111111"
+    job = {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "owner_user_id": owner,
+        "status": "running",
+        "next_cursor": 0,
+        "checked_count": 0,
+        "total_count": 1,
+        "results": [],
+        "observation_refs": [{
+            "inat_observation_id": 99,
+            "local_records": [
+                {"id": "11111111-1111-4111-8111-111111111101", "photo_id": "photo-a", "taxon_id": 456, "rank": "species", "common_name": "Pokeweed", "scientific_name": "Phytolacca americana", "updated_at": "2026-12-01T00:00:00+00:00"},
+                {"id": "11111111-1111-4111-8111-111111111102", "photo_id": "photo-b", "taxon_id": 456, "rank": "species", "common_name": "Pokeweed", "scientific_name": "Phytolacca americana", "updated_at": "2026-12-01T00:00:00+00:00"},
+            ],
+        }],
+    }
+    writes = []
+
+    class Query:
+        def __init__(self, table_name):
+            self.table_name = table_name
+            self.filters = []
+            self.payload = None
+        def select(self, *_args): return self
+        def eq(self, key, value): self.filters.append((key, value)); return self
+        def in_(self, *_args): return self
+        def update(self, payload): self.payload = payload; return self
+        def execute(self):
+            if self.table_name == "inat_sync_decisions":
+                return SimpleNamespace(data=[])
+            writes.append(self.payload)
+            return SimpleNamespace(data=[{**job, **(self.payload or {})}])
+
+    class Repository:
+        def _select_all_rows(self, query_factory, **_kwargs):
+            return query_factory().execute().data
+
+    class InatClient:
+        def validate_credentials(self): pass
+        def fetch_observations(self, ids):
+            assert ids == ["99"]
+            return [{"id": 99, "updated_at": "2026-12-02T00:00:00Z", "taxon": {"id": 789, "name": "Phytolacca rigida", "rank": "species", "preferred_common_name": "Maritime pokeweed"}}]
+
+    service = SimpleNamespace(repository=Repository(), client=SimpleNamespace(table=lambda name: Query(name)))
+    monkeypatch.setattr(mobile_api, "_mobile_inat_account_connected", lambda: True)
+    monkeypatch.setattr(mobile_api, "_mobile_inat_client", InatClient)
+
+    result = _advance_inat_update_job(service, owner, job)
+
+    assert result["status"] == "complete"
+    assert result["checked_count"] == 1
+    assert len(result["results"]) == 2
+    assert {item["photo_id"] for item in result["results"]} == {"photo-a", "photo-b"}
+    assert all(len(item["grouped_local_records"]) == 2 for item in result["results"])
+    assert result["results"][0]["local"]["updated_at"] == "2026-12-01T00:00:00+00:00"
+    assert writes[0]["last_successful_check_at"]
+
+
+def test_inat_update_check_keeps_local_taxon_when_remote_post_is_unavailable(monkeypatch):
+    owner = "11111111-1111-4111-8111-111111111111"
+    job = {
+        "id": "33333333-3333-4333-8333-333333333333",
+        "status": "running",
+        "next_cursor": 0,
+        "checked_count": 0,
+        "total_count": 1,
+        "results": [],
+        "observation_refs": [{"inat_observation_id": 99, "local_records": [{"id": "local", "taxon_id": 456}]}],
+    }
+    class Query:
+        def __init__(self, table_name): self.table_name = table_name; self.payload = None
+        def select(self, *_args): return self
+        def eq(self, *_args): return self
+        def in_(self, *_args): return self
+        def update(self, payload): self.payload = payload; return self
+        def execute(self): return SimpleNamespace(data=[{**job, **(self.payload or {})}])
+    class Repository:
+        def _select_all_rows(self, query_factory, **_kwargs): return query_factory().execute().data
+    class InatClient:
+        def validate_credentials(self): pass
+        def fetch_observations(self, _ids): return []
+    service = SimpleNamespace(repository=Repository(), client=SimpleNamespace(table=lambda name: Query(name)))
+    monkeypatch.setattr(mobile_api, "_mobile_inat_account_connected", lambda: True)
+    monkeypatch.setattr(mobile_api, "_mobile_inat_client", InatClient)
+
+    result = _advance_inat_update_job(service, owner, job)
+
+    assert result["status"] == "complete"
+    assert result["results"][0]["state"] == "unavailable"
+    assert result["results"][0]["local"]["taxon_id"] == 456
+
+
+def test_inat_update_jobs_are_read_only_for_their_canonical_owner(monkeypatch):
+    owner = "11111111-1111-4111-8111-111111111111"
+    rows = [
+        {"id": "33333333-3333-4333-8333-333333333333", "owner_user_id": owner, "status": "complete", "checked_count": 1, "total_count": 1, "results": []},
+        {"id": "44444444-4444-4444-8444-444444444444", "owner_user_id": "22222222-2222-4222-8222-222222222222", "status": "complete", "checked_count": 1, "total_count": 1, "results": [{"private": True}]},
+    ]
+
+    class Query:
+        def __init__(self): self.filters = []
+        def select(self, *_args): return self
+        def eq(self, key, value): self.filters.append((key, value)); return self
+        def execute(self):
+            result = [row for row in rows if all(row.get(key) == value for key, value in self.filters)]
+            return SimpleNamespace(data=result)
+    class Repository:
+        def _select_all_rows(self, query_factory, **_kwargs): return query_factory().execute().data
+    service = SimpleNamespace(repository=Repository(), client=SimpleNamespace(table=lambda _name: Query()))
+    monkeypatch.setattr(mobile_api, "get_services", lambda: service)
+    monkeypatch.setattr(mobile_api, "current_entitlement_user_id", lambda _svc: owner)
+
+    own = get_inat_update_check(rows[0]["id"])
+    assert own["id"] == rows[0]["id"]
+    with pytest.raises(HTTPException) as error:
+        get_inat_update_check(rows[1]["id"])
+    assert error.value.status_code == 404
+
+
+def test_field_checklists_are_scoped_to_the_canonical_account(monkeypatch):
+    owner = "11111111-1111-4111-8111-111111111111"
+    lists = [
+        {"id": "list-a", "owner_user_id": owner, "title": "Orchids", "kind": "species", "revision": 2},
+    ]
+    entries = [
+        {"id": "entry-a", "checklist_id": "list-a", "reference_id": "inat:42", "name": "Orchid", "taxon_id": 42},
+    ]
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+            self.filters = []
+
+        def select(self, *_args): return self
+        def eq(self, key, value): self.filters.append((key, value)); return self
+        def in_(self, key, values): self.filters.append((key, values)); return self
+        def gte(self, key, value): self.filters.append((f"gte:{key}", value)); return self
+        def order(self, *_args, **_kwargs): return self
+        def range(self, *_args): return self
+        def execute(self):
+            result = self.rows
+            for key, expected in self.filters:
+                if key.startswith("gte:"):
+                    column = key.removeprefix("gte:")
+                    result = [row for row in result if row.get(column, "") >= expected]
+                elif isinstance(expected, list):
+                    result = [row for row in result if row.get(key) in expected]
+                else:
+                    result = [row for row in result if row.get(key) == expected]
+            return SimpleNamespace(data=result)
+
+    class Repository:
+        def _select_all_rows(self, query_factory, **_kwargs):
+            return query_factory().execute().data
+
+    client = SimpleNamespace(table=lambda table: Query(lists if table == "field_checklists" else entries))
+    service = SimpleNamespace(repository=Repository(), client=client)
+    monkeypatch.setattr(mobile_api, "get_services", lambda: service)
+    monkeypatch.setattr(mobile_api, "current_entitlement_user_id", lambda _svc: owner)
+
+    response = mobile_api.list_field_checklists()
+
+    assert response["checklists"][0]["owner_user_id"] == owner
+    assert response["checklists"][0]["entries"][0]["taxon_id"] == 42
+    assert response["full_snapshot"] is True
+
+
+def test_field_checklist_incremental_read_returns_owned_changed_parents(monkeypatch):
+    owner = "11111111-1111-4111-8111-111111111111"
+    cursor = datetime(2026, 12, 1, tzinfo=UTC)
+    lists = [
+        {"id": "owned-changed", "owner_user_id": owner, "title": "Changed", "kind": "places", "updated_at": "2026-12-02T00:00:00+00:00"},
+        {"id": "owned-old", "owner_user_id": owner, "title": "Old", "kind": "places", "updated_at": "2026-11-30T00:00:00+00:00"},
+        {"id": "other-owner", "owner_user_id": "22222222-2222-4222-8222-222222222222", "title": "Private", "kind": "places", "updated_at": "2026-12-02T00:00:00+00:00"},
+    ]
+    entries = [
+        {"id": "entry-new", "checklist_id": "owned-changed", "reference_id": "p1", "name": "Park", "updated_at": "2026-12-02T00:00:00+00:00"},
+        {"id": "entry-old", "checklist_id": "owned-old", "reference_id": "p2", "name": "Old Park", "updated_at": "2026-11-30T00:00:00+00:00"},
+        {"id": "entry-other", "checklist_id": "other-owner", "reference_id": "p3", "name": "Private Park", "updated_at": "2026-12-02T00:00:00+00:00"},
+    ]
+
+    class Query:
+        def __init__(self, rows):
+            self.rows = rows
+            self.filters = []
+        def select(self, *_args): return self
+        def eq(self, key, value): self.filters.append(("eq", key, value)); return self
+        def in_(self, key, values): self.filters.append(("in", key, values)); return self
+        def gte(self, key, value): self.filters.append(("gte", key, value)); return self
+        def order(self, *_args, **_kwargs): return self
+        def range(self, *_args): return self
+        def execute(self):
+            result = self.rows
+            for op, key, expected in self.filters:
+                if op == "eq": result = [row for row in result if row.get(key) == expected]
+                elif op == "in": result = [row for row in result if row.get(key) in expected]
+                else: result = [row for row in result if row.get(key, "") >= expected]
+            return SimpleNamespace(data=result)
+
+    class Repository:
+        def _select_all_rows(self, query_factory, **_kwargs): return query_factory().execute().data
+
+    client = SimpleNamespace(table=lambda table: Query(lists if table == "field_checklists" else entries))
+    service = SimpleNamespace(repository=Repository(), client=client)
+    monkeypatch.setattr(mobile_api, "get_services", lambda: service)
+    monkeypatch.setattr(mobile_api, "current_entitlement_user_id", lambda _svc: owner)
+
+    response = mobile_api.list_field_checklists(updated_after=cursor)
+
+    assert response["full_snapshot"] is False
+    assert [row["id"] for row in response["checklists"]] == ["owned-changed"]
+    assert response["checklists"][0]["entries"][0]["id"] == "entry-new"
+
+
+def test_checklist_sync_passes_only_valid_idempotent_operations(monkeypatch):
+    owner = "11111111-1111-4111-8111-111111111111"
+    operation_id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    captured = {}
+
+    class Rpc:
+        def execute(self):
+            return SimpleNamespace(data=[{"operation_id": operation_id, "status": "applied"}])
+
+    class Client:
+        def rpc(self, name, params):
+            captured["name"] = name
+            captured["params"] = params
+            return Rpc()
+
+    class Repository:
+        def _select_all_rows(self, _query_factory, **_kwargs): return []
+
+    service = SimpleNamespace(repository=Repository(), client=Client())
+    monkeypatch.setattr(mobile_api, "get_services", lambda: service)
+    monkeypatch.setattr(mobile_api, "current_entitlement_user_id", lambda _svc: owner)
+    monkeypatch.setattr(mobile_api, "list_field_checklists", lambda: {"checklists": [], "server_time": "now"})
+
+    response = mobile_api.sync_field_checklists(mobile_api.FieldChecklistSyncInput(operations=[{
+        "operation_id": operation_id,
+        "type": "create_list",
+        "list": {"id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb", "title": "Spring plants", "kind": "species"},
+    }]))
+
+    assert captured["name"] == "apply_field_checklist_operations"
+    assert captured["params"]["p_user_id"] == owner
+    assert response["results"][0]["status"] == "applied"
+
+    with pytest.raises(HTTPException) as error:
+        mobile_api.sync_field_checklists(mobile_api.FieldChecklistSyncInput(operations=[{
+            "operation_id": "not-a-uuid", "type": "create_list",
+        }]))
+    assert error.value.status_code == 422
 
 
 def test_request_log_message_contains_correlation_and_timing_fields(

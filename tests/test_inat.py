@@ -10,6 +10,7 @@ from hike_journal.services.inat import (
     InatRequestError,
     build_observation_sync_candidate,
     extract_observation_taxon_snapshot,
+    group_posted_observations_by_remote_id,
     extract_taxon_enrichment,
     parse_candidate,
     resolve_access_token_for_user,
@@ -497,6 +498,25 @@ def test_extract_observation_taxon_snapshot_reads_active_taxon() -> None:
     assert snapshot["identification_count"] == 2
 
 
+def test_extract_observation_taxon_snapshot_preserves_species_parent_for_subspecies():
+    snapshot = extract_observation_taxon_snapshot({
+        "id": 8,
+        "taxon": {
+            "id": 456,
+            "name": "Quercus example var. minor",
+            "rank": "variety",
+            "ancestors": [
+                {"id": 12, "rank": "genus"},
+                {"id": 123, "rank": "species", "name": "Quercus example"},
+            ],
+        },
+    })
+
+    assert snapshot is not None
+    assert snapshot["taxon_id"] == 456
+    assert snapshot["species_taxon_id"] == 123
+
+
 def test_build_observation_sync_candidate_returns_none_when_taxon_matches() -> None:
     local = {"id": "local-1", "taxon_id": 456, "common_name": "American pokeweed", "scientific_name": "Phytolacca americana"}
     remote = {"id": 371091929, "taxon": {"id": 456, "name": "Phytolacca americana", "preferred_common_name": "American pokeweed"}}
@@ -529,6 +549,45 @@ def test_build_observation_sync_candidate_detects_changed_taxon() -> None:
     assert candidate["local"]["taxon_id"] == 456
     assert candidate["inat"]["taxon_id"] == 789
     assert candidate["inat"]["common_name"] == "Maritime pokeweed"
+
+
+def test_build_observation_sync_candidate_labels_rank_refinement_and_name_only():
+    local = {
+        "id": "local-1",
+        "taxon_id": 456,
+        "rank": "genus",
+        "common_name": "Pokeweed",
+        "scientific_name": "Phytolacca",
+    }
+    refined = {
+        "id": 371091929,
+        "taxon": {
+            "id": 789,
+            "name": "Phytolacca americana",
+            "preferred_common_name": "American pokeweed",
+            "rank": "species",
+        },
+    }
+
+    candidate = build_observation_sync_candidate(local, refined)
+    assert candidate is not None
+    assert candidate["change_kind"] == "refinement"
+
+    local["taxon_id"] = None
+    candidate = build_observation_sync_candidate(local, refined)
+    assert candidate is not None
+    assert candidate["change_kind"] == "name_only"
+
+
+def test_group_posted_observations_deduplicates_remote_fetch_but_keeps_siblings():
+    first = {"id": "local-1", "photo_id": "photo-1", "inat_observation_id": 99}
+    second = {"id": "local-2", "photo_id": "photo-2", "inat_observation_id": 99}
+    other = {"id": "local-3", "photo_id": "photo-3", "inat_observation_id": 100}
+
+    grouped = group_posted_observations_by_remote_id([first, second, other, {"id": "unlinked"}])
+
+    assert list(grouped) == ["99", "100"]
+    assert grouped["99"] == [first, second]
 
 
 def test_build_observation_sync_candidate_ignores_missing_remote_taxon() -> None:

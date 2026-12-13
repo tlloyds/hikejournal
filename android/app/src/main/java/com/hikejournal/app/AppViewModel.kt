@@ -12,6 +12,8 @@ import com.hikejournal.app.data.HikeDraft
 import com.hikejournal.app.data.HikeDeletionResult
 import com.hikejournal.app.data.ApiException
 import com.hikejournal.app.data.HikeJournalRepository
+import com.hikejournal.app.data.InatUpdateJob
+import com.hikejournal.app.data.InatUpdateItem
 import com.hikejournal.app.data.MapBounds
 import com.hikejournal.app.data.PerformanceTrace
 import com.hikejournal.app.data.HikeLocation
@@ -61,9 +63,19 @@ import com.hikejournal.app.data.QuestSightingsMap
 import com.hikejournal.app.data.Sighting
 import com.hikejournal.app.data.SpeciesLabel
 import com.hikejournal.app.data.SpeciesRecord
+import com.hikejournal.app.data.SecondLookSnapshot
+import com.hikejournal.app.data.SecondLookCandidate
+import com.hikejournal.app.data.ResearchQuestion
+import com.hikejournal.app.data.BlindSpotsSnapshot
+import com.hikejournal.app.data.BlindSpotSuggestion
+import com.hikejournal.app.data.TrailMedalHistory
+import com.hikejournal.app.data.YearbookSnapshot
+import com.hikejournal.app.data.BotanicalAtlasSnapshot
+import com.hikejournal.app.data.PersonalCoverage
 import com.hikejournal.app.data.SpeciesReviewSelection
 import com.hikejournal.app.data.SpeciesReviewBatchWork
 import com.hikejournal.app.data.SyncStatus
+import com.hikejournal.app.data.SignOutReview
 import com.hikejournal.app.data.SyncScheduler
 import com.hikejournal.app.data.calculateTrailBadges
 import com.hikejournal.app.data.buildConfirmedSpeciesCelebration
@@ -99,7 +111,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
-enum class LongitudinalDestination { PlaceProfile, FieldBriefing, Comparison }
+enum class LongitudinalDestination { PlaceProfile, FieldBriefing, Comparison, BotanicalAtlas, PersonalCoverage }
 
 private data class MapViewportRequest(
     val west: Double,
@@ -142,10 +154,23 @@ data class AppState(
     val placeProfile: PlaceProfile? = null,
     val fieldBriefing: FieldBriefing? = null,
     val hikeComparison: HikeComparison? = null,
+    val botanicalAtlas: BotanicalAtlasSnapshot? = null,
+    val personalCoverage: PersonalCoverage? = null,
+    val coveragePlaceName: String = "",
     val discoveryAreas: List<DiscoveryArea> = emptyList(),
     val nearbySpecies: NearbySpecies? = null,
     val speciesQuests: List<FieldQuest> = emptyList(),
     val fieldChecklists: List<FieldChecklist> = emptyList(),
+    val unassignedFieldChecklists: List<FieldChecklist> = emptyList(),
+    val unassignedChecklistNeedsReview: Boolean = false,
+    val inatUpdateJob: InatUpdateJob? = null,
+    val isInatUpdateLoading: Boolean = false,
+    val pendingInatUpdateDecisionCount: Int = 0,
+    val secondLookSnapshot: SecondLookSnapshot = SecondLookSnapshot(),
+    val isSecondLookLoading: Boolean = false,
+    val pendingSecondLookOperationCount: Int = 0,
+    val blindSpotsSnapshot: BlindSpotsSnapshot = BlindSpotsSnapshot(),
+    val isBlindSpotsLoading: Boolean = false,
     val questMapQuest: FieldQuest? = null,
     val questMapNearby: NearbySpecies? = null,
     val questMapTaxon: DiscoveryTaxon? = null,
@@ -172,6 +197,9 @@ data class AppState(
     val isSpeciesRefreshing: Boolean = false,
     val isBadgeLoading: Boolean = false,
     val badgesHydrated: Boolean = false,
+    val trailMedalHistory: TrailMedalHistory? = null,
+    val yearbook: YearbookSnapshot? = null,
+    val isYearbookLoading: Boolean = false,
     val badgeNotice: String? = null,
     val isDiscoveryLoading: Boolean = false,
     val isSavingQuest: Boolean = false,
@@ -200,6 +228,7 @@ data class AppState(
     val publishBatchProgress: PublishBatchStatus? = null,
     val publishNotice: String? = null,
     val syncStatus: SyncStatus = SyncStatus(),
+    val signOutReview: SignOutReview? = null,
     val isSyncing: Boolean = false,
     val tracking: TrackingSnapshot? = null,
     val trackingMarks: List<FieldMark> = emptyList(),
@@ -224,6 +253,9 @@ internal fun AppState.withoutLongitudinalScreens(): AppState = copy(
     placeProfile = null,
     fieldBriefing = null,
     hikeComparison = null,
+    botanicalAtlas = null,
+    personalCoverage = null,
+    coveragePlaceName = "",
     isLongitudinalLoading = false,
     longitudinalDestination = null,
     isRiverGaugeLoading = false,
@@ -240,6 +272,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             locationLibraryStateCode = repository.selectedLocationStateCode,
             riverGaugeOptions = repository.riverGauges(),
             fieldChecklists = repository.loadFieldChecklists(),
+            unassignedFieldChecklists = if (repository.authAccount != null) repository.loadUnassignedFieldChecklists() else emptyList(),
+            unassignedChecklistNeedsReview = repository.authAccount != null && repository.unassignedFieldChecklistsNeedReview(),
+            inatUpdateJob = repository.authAccount?.let { repository.cachedInatUpdateJob() },
+            pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
         ),
     )
     val state: StateFlow<AppState> = _state.asStateFlow()
@@ -249,6 +285,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var handledSpeciesBatchWorkId: UUID? = null
     private val identificationReveals = IdentificationRevealInbox(appContext)
     private val identificationRevealMutex = Mutex()
+    private val fieldChecklistSyncMutex = Mutex()
     private var handledPublishBatchWorkId: UUID? = null
     private var mapDataValidated = false
     private var mapViewportJob: Job? = null
@@ -259,6 +296,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var reviewQueueRequested = false
     private val reviewQueueMutationFence = ReviewQueueMutationFence()
     private var fieldBriefingLocationId: String? = null
+    private var botanicalAtlasPlaceId: String? = null
+    private var personalCoverageHikeId: String? = null
 
     val serverUrl: String get() = repository.serverUrl
     val pairingKey: String get() = repository.pairingKey
@@ -376,6 +415,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun beginAppLoad() {
+        syncFieldChecklists()
         showNextIdentificationReveal()
         refreshCompanionConfig()
         primeMapData()
@@ -391,6 +431,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         authAccount = refreshed.getOrThrow(),
                         fieldChecklists = repository.loadFieldChecklists(),
+                        unassignedFieldChecklists = repository.loadUnassignedFieldChecklists(),
+                        unassignedChecklistNeedsReview = repository.unassignedFieldChecklistsNeedReview(),
+                        inatUpdateJob = repository.cachedInatUpdateJob(),
+                        pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
                         isAuthLoading = false,
                         authError = null,
                     )
@@ -401,6 +445,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         authAccount = repository.authAccount,
                         fieldChecklists = repository.loadFieldChecklists(),
+                        unassignedFieldChecklists = repository.loadUnassignedFieldChecklists(),
+                        unassignedChecklistNeedsReview = repository.unassignedFieldChecklistsNeedReview(),
+                        inatUpdateJob = repository.cachedInatUpdateJob(),
+                        pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
                         isAuthLoading = false,
                         authError = null,
                     )
@@ -416,6 +464,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         locationLibraryStateCode = repository.selectedLocationStateCode,
                         riverGaugeOptions = repository.riverGauges(),
                         fieldChecklists = repository.loadFieldChecklists(),
+                        unassignedFieldChecklists = repository.loadUnassignedFieldChecklists(),
+                        unassignedChecklistNeedsReview = repository.unassignedFieldChecklistsNeedReview(),
                     )
                 }
             }
@@ -432,6 +482,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         authAccount = authenticated.getOrThrow(),
                         fieldChecklists = repository.loadFieldChecklists(),
+                        unassignedFieldChecklists = repository.loadUnassignedFieldChecklists(),
+                        unassignedChecklistNeedsReview = repository.unassignedFieldChecklistsNeedReview(),
+                        inatUpdateJob = repository.cachedInatUpdateJob(),
+                        pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
                         isAuthLoading = false,
                         authError = null,
                         isLoading = true,
@@ -451,6 +505,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 authRequired = true,
                 authAccount = null,
                 fieldChecklists = emptyList(),
+                unassignedFieldChecklists = emptyList(),
+                unassignedChecklistNeedsReview = false,
                 isAuthLoading = false,
                 authError = "Your sign-in expired. Choose your Google account to continue.",
                 isOffline = false,
@@ -481,17 +537,57 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
+        runSignOut(keepLocalWork = false)
+    }
+
+    fun signOutAndKeepLocalWork() {
+        runSignOut(keepLocalWork = true)
+    }
+
+    private fun runSignOut(keepLocalWork: Boolean) {
         closeSpecies()
+        _state.update { it.copy(isAuthLoading = true, authError = null, signOutReview = null) }
         viewModelScope.launch {
-            runCatching { repository.signOut() }
-            _state.value = AppState(
-                authRequired = BuildConfig.GOOGLE_AUTH_ENABLED,
-                isLoading = false,
-                locationLibraryStateCode = repository.selectedLocationStateCode,
-                riverGaugeOptions = repository.riverGauges(),
-                fieldChecklists = repository.loadFieldChecklists(),
-            )
+            runCatching { repository.signOut(keepLocalWork = keepLocalWork) }
+                .onSuccess(::completeSignOut)
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(isAuthLoading = false, authError = error.userMessage())
+                    }
+                }
         }
+    }
+
+    fun syncAndSignOut() {
+        _state.update { it.copy(isAuthLoading = true, signOutReview = null, error = null) }
+        viewModelScope.launch {
+            runCatching { repository.syncNow() }
+            runCatching { repository.signOut() }
+                .onSuccess(::completeSignOut)
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(isAuthLoading = false, error = error.userMessage())
+                    }
+                }
+        }
+    }
+
+    fun dismissSignOutReview() {
+        _state.update { it.copy(signOutReview = null) }
+    }
+
+    private fun completeSignOut(review: SignOutReview?) {
+        if (review != null) {
+            _state.update { it.copy(isAuthLoading = false, signOutReview = review) }
+            return
+        }
+        _state.value = AppState(
+            authRequired = BuildConfig.GOOGLE_AUTH_ENABLED,
+            isLoading = false,
+            locationLibraryStateCode = repository.selectedLocationStateCode,
+            riverGaugeOptions = repository.riverGauges(),
+            fieldChecklists = repository.loadFieldChecklists(),
+        )
     }
 
     fun deleteAccount() {
@@ -950,12 +1046,310 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         persistFieldChecklists(_state.value.fieldChecklists.filterNot { it.id == checklistId })
     }
 
+    fun adoptUnassignedFieldChecklists() {
+        if (repository.authAccount == null) return
+        if (_state.value.unassignedChecklistNeedsReview) {
+            _state.update { it.copy(notice = "Some older checklist data needs review before it can be attached to this account. The original copy is preserved on this phone.") }
+            return
+        }
+        if (repository.hasPendingUnassignedFieldChecklistAdoption()) {
+            syncFieldChecklists()
+            return
+        }
+        val source = repository.loadUnassignedFieldChecklists()
+        if (source.isEmpty()) return
+        val usedIDs = _state.value.fieldChecklists.mapTo(mutableSetOf()) { it.id }
+        val copies = source.map { checklist ->
+            val id = if (checklist.id in usedIDs) UUID.randomUUID().toString() else checklist.id
+            usedIDs += id
+            checklist.copy(
+                id = id,
+                entries = checklist.entries.map { entry -> entry.copy(id = UUID.randomUUID().toString()) },
+            )
+        }
+        val prepared = runCatching { repository.beginUnassignedFieldChecklistAdoption(copies) }
+        if (prepared.isFailure) {
+            _state.update { it.copy(error = prepared.exceptionOrNull()?.userMessage()) }
+            return
+        }
+        persistFieldChecklists(_state.value.fieldChecklists + copies)
+    }
+
     suspend fun searchFieldChecklistSpecies(query: String): List<FieldChecklistSpeciesResult> =
         repository.searchFieldChecklistSpecies(query)
 
+    fun startInatUpdateCheck() {
+        if (_state.value.isInatUpdateLoading) return
+        _state.update { it.copy(isInatUpdateLoading = true, error = null, notice = null) }
+        viewModelScope.launch {
+            runCatching { repository.startInatUpdateCheck() }
+                .onSuccess { job ->
+                    _state.update {
+                        it.copy(
+                            inatUpdateJob = job,
+                            isInatUpdateLoading = false,
+                            pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
+                            notice = if (job.error != null) job.error else null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            inatUpdateJob = repository.cachedInatUpdateJob(),
+                            isInatUpdateLoading = false,
+                            error = error.userMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun continueInatUpdateCheck() {
+        val jobId = _state.value.inatUpdateJob?.id ?: return
+        if (_state.value.isInatUpdateLoading) return
+        _state.update { it.copy(isInatUpdateLoading = true, error = null) }
+        viewModelScope.launch {
+            runCatching { repository.continueInatUpdateCheck(jobId) }
+                .onSuccess { job -> _state.update { it.copy(inatUpdateJob = job, isInatUpdateLoading = false, notice = job.error) } }
+                .onFailure { error -> _state.update { it.copy(isInatUpdateLoading = false, error = error.userMessage()) } }
+        }
+    }
+
+    fun decideInatUpdate(item: InatUpdateItem, decision: String) {
+        val job = _state.value.inatUpdateJob ?: return
+        viewModelScope.launch {
+            runCatching { repository.decideInatUpdate(item, decision, job.id) }
+                .onSuccess { updated ->
+                    _state.update {
+                        it.copy(
+                            inatUpdateJob = updated ?: repository.cachedInatUpdateJob(),
+                            pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
+                            notice = if (repository.pendingInatUpdateDecisionCount() > 0) {
+                                "Decision saved on this phone. It will sync when connected."
+                            } else null,
+                        )
+                    }
+                }
+                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun loadSecondLook() {
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    secondLookSnapshot = repository.cachedSecondLook() ?: it.secondLookSnapshot,
+                    pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount(),
+                    isSecondLookLoading = true,
+                )
+            }
+            runCatching { repository.loadSecondLook() }
+                .onSuccess { snapshot ->
+                    _state.update {
+                        it.copy(
+                            secondLookSnapshot = snapshot,
+                            pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount(),
+                            isSecondLookLoading = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(
+                            pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount(),
+                            isSecondLookLoading = false,
+                            error = error.userMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun decideSecondLook(candidate: SecondLookCandidate, decision: String, question: String = "") {
+        viewModelScope.launch {
+            runCatching { repository.decideSecondLook(candidate, decision, question) }
+                .onSuccess {
+                    _state.update {
+                        it.copy(
+                            secondLookSnapshot = repository.cachedSecondLook() ?: it.secondLookSnapshot,
+                            pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount(),
+                        )
+                    }
+                    repository.cachedSecondLook()?.let { snapshot -> _state.update { it.copy(secondLookSnapshot = snapshot) } }
+                }
+                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun createResearchQuestion(item: ReviewItem, question: String, withdrawConfirmation: Boolean = false) {
+        viewModelScope.launch {
+            runCatching {
+                repository.createResearchQuestion(
+                    question = question,
+                    photoId = item.photo.id,
+                    observationId = item.observationId,
+                    hikeId = item.hikeId ?: item.photo.hikeId,
+                    withdrawConfirmation = withdrawConfirmation,
+                )
+            }.onSuccess {
+                _state.update { it.copy(pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount()) }
+                loadSecondLook()
+            }.onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun createResearchQuestion(photoId: String, question: String) {
+        viewModelScope.launch {
+            runCatching {
+                repository.createResearchQuestion(
+                    question = question,
+                    photoId = photoId,
+                    observationId = null,
+                    hikeId = null,
+                    withdrawConfirmation = false,
+                )
+            }.onSuccess {
+                _state.update { it.copy(pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount()) }
+                loadSecondLook()
+            }.onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun updateResearchQuestion(question: ResearchQuestion, action: String, photoId: String? = null) {
+        viewModelScope.launch {
+            runCatching { repository.updateResearchQuestion(question.id, action, photoId) }
+                .onSuccess {
+                    _state.update { it.copy(pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount()) }
+                    loadSecondLook()
+                }
+                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun updateResearchQuestion(questionId: String, action: String, snoozedUntil: String? = null) {
+        viewModelScope.launch {
+            runCatching { repository.updateResearchQuestion(questionId, action, snoozedUntil = snoozedUntil) }
+                .onSuccess {
+                    _state.update { current ->
+                        val briefing = current.fieldBriefing
+                        current.copy(
+                            pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount(),
+                            fieldBriefing = if (action == "reopen") briefing else briefing?.copy(
+                                researchQuestions = briefing.researchQuestions.filterNot { it.id == questionId },
+                            ),
+                        )
+                    }
+                    loadSecondLook()
+                }
+                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun loadBlindSpots() {
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    blindSpotsSnapshot = repository.cachedBlindSpots() ?: it.blindSpotsSnapshot,
+                    pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount(),
+                    isBlindSpotsLoading = true,
+                )
+            }
+            runCatching { repository.loadBlindSpots() }
+                .onSuccess { snapshot ->
+                    _state.update {
+                        it.copy(
+                            blindSpotsSnapshot = snapshot,
+                            pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount(),
+                            isBlindSpotsLoading = false,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update {
+                        it.copy(isBlindSpotsLoading = false, error = error.userMessage())
+                    }
+                }
+        }
+    }
+
+    fun updateBlindSpotAction(suggestion: BlindSpotSuggestion, action: String, snoozedUntil: String? = null) {
+        viewModelScope.launch {
+            runCatching { repository.updateBlindSpotAction(suggestion.subjectKey, action, snoozedUntil) }
+                .onSuccess {
+                    _state.update { it.copy(pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount()) }
+                    loadBlindSpots()
+                }
+                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun updatePhotoViewReview(photoId: String, checked: Boolean, viewTags: List<String>) {
+        viewModelScope.launch {
+            runCatching { repository.updatePhotoViewReview(photoId, checked, viewTags) }
+                .onSuccess {
+                    _state.update { it.copy(pendingSecondLookOperationCount = repository.pendingSecondLookOperationCount()) }
+                    loadBlindSpots()
+                }
+                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+        }
+    }
+
+    fun decideInatUpdateBatch(items: List<InatUpdateItem>) {
+        val job = _state.value.inatUpdateJob ?: return
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            for (item in items) {
+                val result = runCatching { repository.decideInatUpdate(item, "accept", job.id) }
+                if (result.isFailure) {
+                    _state.update { it.copy(error = result.exceptionOrNull()?.userMessage()) }
+                    break
+                }
+                _state.update {
+                    it.copy(
+                        inatUpdateJob = result.getOrNull() ?: repository.cachedInatUpdateJob(),
+                        pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
+                    )
+                }
+            }
+        }
+    }
+
     private fun persistFieldChecklists(checklists: List<FieldChecklist>) {
-        repository.saveFieldChecklists(checklists)
-        _state.update { it.copy(fieldChecklists = checklists) }
+        val saved = runCatching { repository.saveFieldChecklists(checklists) }
+            .getOrElse { failure ->
+                _state.update { it.copy(error = failure.userMessage()) }
+                return
+            }
+        _state.update { it.copy(fieldChecklists = saved) }
+        if (repository.authAccount != null) repository.scheduleSync()
+        syncFieldChecklists()
+    }
+
+    private fun syncFieldChecklists() {
+        if (repository.authAccount == null) return
+        viewModelScope.launch {
+            fieldChecklistSyncMutex.withLock {
+                if (repository.authAccount == null) return@withLock
+                val result = runCatching { repository.syncFieldChecklists() }
+                result.onSuccess { synced ->
+                    _state.update {
+                        it.copy(
+                            fieldChecklists = synced.checklists,
+                            unassignedFieldChecklists = repository.loadUnassignedFieldChecklists(),
+                            unassignedChecklistNeedsReview = repository.unassignedFieldChecklistsNeedReview(),
+                            notice = synced.notice ?: it.notice?.takeUnless { notice -> notice.contains("checklist", ignoreCase = true) },
+                        )
+                    }
+                }.onFailure { failure ->
+                    _state.update {
+                        it.copy(notice = failure.userMessage().ifBlank {
+                            "Checklist changes are saved on this phone and will retry when connected."
+                        })
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun refreshJournalAfterSync(hikeId: String) {
@@ -1153,14 +1547,15 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _state.update { it.copy(isBadgeLoading = true, badgeNotice = null) }
             runCatching {
-                repository.loadSpecies() to repository.loadSpeciesQuests()
-            }.onSuccess { (species, quests) ->
+                Triple(repository.loadSpecies(), repository.loadSpeciesQuests(), repository.loadTrailMedalHistory())
+            }.onSuccess { (species, quests, medalHistory) ->
                 _state.update {
                     it.copy(
                         species = species.value,
                         speciesQuests = quests.value,
                         isBadgeLoading = false,
                         badgesHydrated = true,
+                        trailMedalHistory = medalHistory ?: it.trailMedalHistory,
                         badgeNotice = null,
                         isOffline = species.fromCache || quests.fromCache,
                     )
@@ -1173,6 +1568,33 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
+        }
+    }
+
+    fun loadYearbook(periodType: String, periodStart: String) {
+        val cached = repository.cachedYearbook(periodType, periodStart)
+        _state.update { it.copy(yearbook = cached ?: it.yearbook, isYearbookLoading = true) }
+        viewModelScope.launch {
+            val result = runCatching { repository.loadYearbook(periodType, periodStart) }
+            _state.update { current ->
+                result.fold(
+                    onSuccess = { snapshot -> current.copy(yearbook = snapshot ?: current.yearbook, isYearbookLoading = false) },
+                    onFailure = { current.copy(yearbook = cached ?: current.yearbook, isYearbookLoading = false, error = "Yearbook is unavailable. Try again when connected.") },
+                )
+            }
+        }
+    }
+
+    fun saveYearbookEdits(
+        snapshot: YearbookSnapshot,
+        coverPhotoId: String?,
+        hiddenPhotoIds: List<String>,
+        note: String,
+    ) {
+        viewModelScope.launch {
+            runCatching { repository.saveYearbookEdits(snapshot, coverPhotoId, hiddenPhotoIds, note) }
+                .onSuccess { updated -> _state.update { it.copy(yearbook = updated) } }
+                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
         }
     }
 
@@ -1996,6 +2418,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
             }
             loadReviewQueue(force = true)
             loadPublishQueue(force = true)
+            if (_state.value.inatUpdateJob?.status == "reconnect_required") {
+                continueInatUpdateCheck()
+            }
         } else {
             val message = "iNaturalist authorization did not complete. Please try again."
             _state.update {
@@ -2269,6 +2694,110 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 isLongitudinalLoading = if (it.longitudinalDestination == LongitudinalDestination.PlaceProfile) false else it.isLongitudinalLoading,
                 longitudinalDestination = it.longitudinalDestination
                     .takeUnless { target -> target == LongitudinalDestination.PlaceProfile },
+            )
+        }
+    }
+
+    fun openBotanicalAtlas(locationId: String) {
+        botanicalAtlasPlaceId = locationId
+        loadBotanicalAtlas()
+    }
+
+    fun loadBotanicalAtlas(
+        year: Int? = java.time.LocalDate.now().year,
+        month: Int? = null,
+        taxonId: Long? = null,
+        phenophase: String? = null,
+        ecologyStatus: String? = null,
+        offset: Int = 0,
+    ) {
+        val locationId = botanicalAtlasPlaceId ?: _state.value.placeProfile?.locationId ?: return
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    isLongitudinalLoading = true,
+                    longitudinalDestination = LongitudinalDestination.BotanicalAtlas,
+                    botanicalAtlas = if (it.botanicalAtlas?.let { value -> value.year == year && value.month == month && value.taxonId == taxonId && value.phenophase == phenophase && value.ecologyStatus == ecologyStatus && value.offset == offset } == true) it.botanicalAtlas else null,
+                    error = null,
+                )
+            }
+            runCatching { repository.loadBotanicalAtlas(locationId, year, month, taxonId, phenophase, ecologyStatus, offset) }
+                .onSuccess { result ->
+                    _state.update { current ->
+                        if (current.longitudinalDestination != LongitudinalDestination.BotanicalAtlas) current else current.copy(
+                            botanicalAtlas = result.value,
+                            isLongitudinalLoading = false,
+                            longitudinalDestination = null,
+                            isOffline = result.fromCache,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { current ->
+                        if (current.longitudinalDestination != LongitudinalDestination.BotanicalAtlas) current else current.copy(
+                            isLongitudinalLoading = false,
+                            longitudinalDestination = null,
+                            error = error.userMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun closeBotanicalAtlas() {
+        botanicalAtlasPlaceId = null
+        _state.update {
+            it.copy(
+                botanicalAtlas = null,
+                isLongitudinalLoading = if (it.longitudinalDestination == LongitudinalDestination.BotanicalAtlas) false else it.isLongitudinalLoading,
+                longitudinalDestination = it.longitudinalDestination.takeUnless { target -> target == LongitudinalDestination.BotanicalAtlas },
+            )
+        }
+    }
+
+    fun openPersonalCoverage(hikeId: String, placeName: String) {
+        personalCoverageHikeId = hikeId
+        viewModelScope.launch {
+            _state.update {
+                it.copy(
+                    personalCoverage = null,
+                    coveragePlaceName = placeName,
+                    isLongitudinalLoading = true,
+                    longitudinalDestination = LongitudinalDestination.PersonalCoverage,
+                    error = null,
+                )
+            }
+            runCatching { repository.loadPersonalCoverage(hikeId) }
+                .onSuccess { result ->
+                    _state.update { current ->
+                        if (current.longitudinalDestination != LongitudinalDestination.PersonalCoverage) current else current.copy(
+                            personalCoverage = result.value,
+                            isLongitudinalLoading = false,
+                            longitudinalDestination = null,
+                            isOffline = result.fromCache,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { current ->
+                        if (current.longitudinalDestination != LongitudinalDestination.PersonalCoverage) current else current.copy(
+                            isLongitudinalLoading = false,
+                            longitudinalDestination = null,
+                            error = error.userMessage(),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun closePersonalCoverage() {
+        personalCoverageHikeId = null
+        _state.update {
+            it.copy(
+                personalCoverage = null,
+                coveragePlaceName = "",
+                isLongitudinalLoading = if (it.longitudinalDestination == LongitudinalDestination.PersonalCoverage) false else it.isLongitudinalLoading,
+                longitudinalDestination = it.longitudinalDestination.takeUnless { target -> target == LongitudinalDestination.PersonalCoverage },
             )
         }
     }
@@ -2861,7 +3390,12 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
             var photoToIdentify: String? = null
-            PhotoTransferService.beginImport(appContext)
+            if (!PhotoTransferService.beginImport(appContext)) {
+                _state.update {
+                    it.copy(error = "Wait for sign-out to finish before importing photos.")
+                }
+                return@launch
+            }
             try {
                 _state.update { it.copy(uploadCurrent = 0, uploadTotal = uris.size, error = null) }
                 for ((index, uri) in uris.withIndex()) {
@@ -3263,16 +3797,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateConnection(serverUrl: String, pairingKey: String) {
-        repository.updateConnection(serverUrl, pairingKey)
-        mapDataValidated = false
-        _state.update {
-            AppState(
-                locationLibraryStateCode = repository.selectedLocationStateCode,
-                fieldChecklists = repository.loadFieldChecklists(),
-            )
+        viewModelScope.launch {
+            _state.update { it.copy(isAuthLoading = true, error = null) }
+            runCatching { repository.updateConnection(serverUrl, pairingKey) }
+                .onSuccess { review ->
+                    if (review != null) {
+                        _state.update {
+                            it.copy(
+                                isAuthLoading = false,
+                                error = "Sync or keep the pending work on its current server before changing connections. " +
+                                    review.summary(),
+                            )
+                        }
+                        return@onSuccess
+                    }
+                    mapDataValidated = false
+                    _state.value = AppState(
+                        authRequired = BuildConfig.GOOGLE_AUTH_ENABLED,
+                        authAccount = repository.authAccount,
+                        isLoading = false,
+                        locationLibraryStateCode = repository.selectedLocationStateCode,
+                        fieldChecklists = repository.loadFieldChecklists(),
+                    )
+                    if (repository.authAccount != null || !BuildConfig.GOOGLE_AUTH_ENABLED) {
+                        refreshCompanionConfig()
+                        refreshLibrary(initial = true)
+                    }
+                }
+                .onFailure { error ->
+                    _state.update { it.copy(isAuthLoading = false, error = error.userMessage()) }
+                }
         }
-        refreshCompanionConfig()
-        refreshLibrary(initial = true)
     }
 
     fun syncNow() {

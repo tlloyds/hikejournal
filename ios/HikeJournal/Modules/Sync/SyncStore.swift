@@ -11,6 +11,8 @@ final class SyncStore: ObservableObject {
     @Published private(set) var statusMessage = "Sign in to sync your journal."
     @Published private(set) var errorMessage: String?
 
+    var onConnectivityReturned: (() async -> Void)?
+
     private weak var authentication: AuthenticationStore?
     private let offlineStores: OfflineStoreCoordinator?
     private let apiClient: APIClient?
@@ -108,6 +110,7 @@ final class SyncStore: ObservableObject {
     func applicationBecameActive() async {
         guard hasStarted else { return }
         await syncNow()
+        await onConnectivityReturned?()
     }
 
     func applicationEnteredBackground() {
@@ -331,6 +334,7 @@ final class SyncStore: ObservableObject {
     }
 
     private func connectivityReturned() async {
+        await onConnectivityReturned?()
         guard schedulingHint == .whenConnectivityReturns || progress.queuedCount > 0 else {
             return
         }

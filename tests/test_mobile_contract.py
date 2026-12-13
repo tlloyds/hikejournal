@@ -45,10 +45,28 @@ def test_supported_mobile_openapi_operations_change_only_after_contract_review()
         protected_paths.setdefault(path, {})[method.lower()] = openapi["paths"][path][
             method.lower()
         ]
+    schemas = openapi.get("components", {}).get("schemas", {})
+    referenced: set[str] = set()
+
+    def collect_refs(value: object) -> None:
+        if isinstance(value, dict):
+            reference = value.get("$ref")
+            if isinstance(reference, str) and reference.startswith("#/components/schemas/"):
+                name = reference.rsplit("/", 1)[-1]
+                if name not in referenced and name in schemas:
+                    referenced.add(name)
+                    collect_refs(schemas[name])
+            for item in value.values():
+                collect_refs(item)
+        elif isinstance(value, list):
+            for item in value:
+                collect_refs(item)
+
+    collect_refs(protected_paths)
     normalized = {
         "paths": protected_paths,
         "components": {
-            "schemas": openapi.get("components", {}).get("schemas", {}),
+            "schemas": {name: schemas[name] for name in sorted(referenced)},
         },
     }
     encoded = json.dumps(

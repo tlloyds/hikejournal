@@ -180,9 +180,45 @@ public struct EcologyStatus: Codable, Equatable, Sendable {
     }
 }
 
+public struct SpeciesAssignmentTaxon: Codable, Equatable, Sendable, Identifiable {
+    public let taxonId: Int64
+    public let commonName: String
+    public let scientificName: String
+    public let rank: String
+    public let iconicTaxonName: String
+
+    public var id: Int64 { taxonId }
+
+    public init(
+        taxonId: Int64,
+        commonName: String = "",
+        scientificName: String = "",
+        rank: String = "",
+        iconicTaxonName: String = ""
+    ) {
+        self.taxonId = taxonId
+        self.commonName = commonName
+        self.scientificName = scientificName
+        self.rank = rank
+        self.iconicTaxonName = iconicTaxonName
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.domainContainer()
+        self.init(
+            taxonId: values.int64("taxonId"),
+            commonName: values.string("commonName"),
+            scientificName: values.string("scientificName"),
+            rank: values.string("rank"),
+            iconicTaxonName: values.string("iconicTaxonName")
+        )
+    }
+}
+
 public struct SpeciesRecord: Codable, Equatable, Sendable {
     public let key: String
     public let taxonId: Int64?
+    public let assignmentTaxa: [SpeciesAssignmentTaxon]
     public let commonName: String
     public let scientificName: String
     public let rank: String
@@ -205,6 +241,7 @@ public struct SpeciesRecord: Codable, Equatable, Sendable {
     public init(
         key: String,
         taxonId: Int64?,
+        assignmentTaxa: [SpeciesAssignmentTaxon] = [],
         commonName: String,
         scientificName: String,
         rank: String,
@@ -226,6 +263,7 @@ public struct SpeciesRecord: Codable, Equatable, Sendable {
     ) {
         self.key = key
         self.taxonId = taxonId
+        self.assignmentTaxa = assignmentTaxa
         self.commonName = commonName
         self.scientificName = scientificName
         self.rank = rank
@@ -251,6 +289,7 @@ public struct SpeciesRecord: Codable, Equatable, Sendable {
         self.init(
             key: values.string("key"),
             taxonId: values.optionalInt64("taxonId"),
+            assignmentTaxa: try values.array(SpeciesAssignmentTaxon.self, "assignmentTaxa"),
             commonName: values.string("commonName", default: "Unknown species"),
             scientificName: values.string("scientificName"),
             rank: values.string("rank"),

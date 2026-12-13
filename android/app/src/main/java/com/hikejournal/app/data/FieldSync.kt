@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -94,6 +95,116 @@ private const val LONG_RUNNING_PHOTO_UPLOAD_THRESHOLD = 10
 private val fieldSyncMutex = Mutex()
 private val activePhotoTransfer = MutableStateFlow(false)
 internal val journalCacheMutex = Mutex()
+
+/** Blocks new sync mutations while sign-out verifies that local work is safe to clear. */
+internal object AccountSignOutTransition {
+    private val stateLock = Any()
+    private val mutationMutex = Mutex()
+    @Volatile private var active = false
+
+    val inProgress: Boolean get() = active
+
+    suspend fun <T> run(block: suspend () -> T): T = mutationMutex.withLock {
+        synchronized(stateLock) {
+            if (active) throw IOException("Sign-out is already checking this device.")
+            active = true
+        }
+        try {
+            fieldSyncMutex.withLock { block() }
+        } finally {
+            synchronized(stateLock) { active = false }
+        }
+    }
+
+    suspend fun <T> mutate(block: suspend () -> T): T = mutationMutex.withLock {
+        requireWritable()
+        fieldSyncMutex.withLock { block() }
+    }
+
+    suspend fun <T> writeDuringSync(block: suspend () -> T): T = mutationMutex.withLock {
+        requireWritable()
+        block()
+    }
+
+    fun beginPhotoImport(begin: () -> Unit): Boolean = synchronized(stateLock) {
+        if (active) false else {
+            begin()
+            true
+        }
+    }
+
+    fun requireWritable() {
+        if (inProgress) throw IOException("Wait for sign-out to finish before changing this journal.")
+    }
+}
+
+internal suspend fun <T> withAccountDataMutation(block: suspend () -> T): T =
+    AccountSignOutTransition.mutate(block)
+
+data class SignOutReview(
+    val canVerify: Boolean,
+    val pendingOperations: Int = 0,
+    val failedOperations: Int = 0,
+    val activeHike: Boolean = false,
+    val stagedFiles: Int = 0,
+    val photoImportActive: Boolean = false,
+    val connected: Boolean = false,
+    val readError: String? = null,
+    val workDetails: List<String> = emptyList(),
+) {
+    val hasLocalWork: Boolean
+        get() = pendingOperations > 0 || failedOperations > 0 || activeHike ||
+            stagedFiles > 0 || photoImportActive
+
+    val maySignOut: Boolean get() = canVerify && !hasLocalWork
+
+    fun summary(): String = when {
+        !canVerify -> "Unable to verify sync. Your journal is still on this phone. Stay signed in and try again."
+        else -> buildList {
+            if (activeHike) add("an active or recoverable hike")
+            if (pendingOperations > 0) add("$pendingOperations queued or in-flight changes")
+            if (failedOperations > 0) add("$failedOperations items needing attention")
+            if (stagedFiles > 0) add("$stagedFiles staged files")
+            if (photoImportActive) add("a photo import in progress")
+        }.takeIf { it.isNotEmpty() }
+            ?.joinToString(prefix = "Sign out is paused because this phone has ", postfix = ".")
+            ?: "Everything on this phone is synced."
+    }
+}
+
+internal suspend fun inspectSignOutReview(context: Context): SignOutReview {
+    val database = OfflineDatabase.get(context)
+    val tracking = database.tracking().activeSession() != null
+    val operations = database.operations().listAll()
+    val photoDirectory = File(context.filesDir, "field-photos")
+    val routeDirectory = File(context.filesDir, "field-routes")
+    val recordedRouteDirectory = File(context.filesDir, "tracking/routes")
+    val stagedFiles = listOf(photoDirectory, routeDirectory, recordedRouteDirectory)
+        .sumOf { directory ->
+            directory.walkTopDown().count { it.isFile }
+        }
+    val importActive = PhotoTransferService.activeImports > 0 || PhotoTransferService.running
+    val network = NetworkMonitor(context).connected.first()
+    return SignOutReview(
+        canVerify = true,
+        pendingOperations = operations.count { it.state == "queued" || it.state == "syncing" },
+        failedOperations = operations.count { it.state == "needs_attention" },
+        activeHike = tracking,
+        stagedFiles = stagedFiles,
+        photoImportActive = importActive,
+        connected = network,
+        workDetails = operations
+            .filter { it.state == "queued" || it.state == "syncing" || it.state == "needs_attention" }
+            .map { operation ->
+                val state = when (operation.state) {
+                    "syncing" -> "Uploading"
+                    "needs_attention" -> "Needs attention"
+                    else -> "Waiting to sync"
+                }
+                "$state · ${syncAttentionDetail(operation)}"
+            },
+    )
+}
 
 internal fun shouldPromoteFieldSyncToForeground(
     photoCount: Int,
@@ -419,7 +530,7 @@ class FieldOperationQueue(private val context: Context) {
             .put("mark_type", mark.markType)
             .put("note", mark.note)
             .put("wait_for_hike_create", true)
-        fieldSyncMutex.withLock {
+        AccountSignOutTransition.mutate {
             database.withTransaction {
                 fieldMarks.upsert(
                     FieldMarkEntity(
@@ -463,7 +574,7 @@ class FieldOperationQueue(private val context: Context) {
     suspend fun localFieldMarks(hikeId: String): List<FieldMark> =
         fieldMarks.listForHike(hikeId).map(FieldMarkEntity::toFieldMark)
 
-    suspend fun discardRecordingFieldMarks(hikeId: String) = fieldSyncMutex.withLock {
+    suspend fun discardRecordingFieldMarks(hikeId: String) = AccountSignOutTransition.mutate {
         database.withTransaction {
             dao.deleteChildrenByKind(OperationKind.CreateFieldMark, hikeId)
             fieldMarks.deleteForHike(hikeId)
@@ -476,7 +587,6 @@ class FieldOperationQueue(private val context: Context) {
         confidence: String,
         phenophases: List<String>,
     ) {
-        coalesce(OperationKind.UpdateNaturalHistory, observationId)
         enqueue(
             OperationKind.UpdateNaturalHistory,
             observationId,
@@ -492,21 +602,48 @@ class FieldOperationQueue(private val context: Context) {
         draft: HikeDraft,
         hikeId: String = UUID.randomUUID().toString(),
     ): Hike {
-        val existing = dao.find(OperationKind.CreateHike, hikeId)
-        if (existing == null) {
-            enqueue(OperationKind.CreateHike, hikeId, null, draft.toQueueJson())
-        } else if (existing.state != "syncing") {
-            dao.upsert(
-                existing.copy(
-                    payloadJson = draft.toQueueJson().toString(),
-                    state = "queued",
-                    attemptCount = 0,
-                    updatedAt = System.currentTimeMillis(),
-                    lastError = null,
-                ),
-            )
-            SyncScheduler.schedule(context)
+        val changed = AccountSignOutTransition.mutate {
+            val existing = dao.find(OperationKind.CreateHike, hikeId)
+            when {
+                existing == null -> {
+                    val now = System.currentTimeMillis()
+                    database.withTransaction {
+                        dao.upsert(
+                            PendingOperationEntity(
+                                id = UUID.randomUUID().toString(),
+                                kind = OperationKind.CreateHike,
+                                entityId = hikeId,
+                                parentId = null,
+                                payloadJson = draft.toQueueJson().toString(),
+                                localFilePath = null,
+                                contentType = null,
+                                fileName = null,
+                                state = "queued",
+                                attemptCount = 0,
+                                createdAt = now,
+                                updatedAt = now,
+                                lastError = null,
+                            ),
+                        )
+                    }
+                    true
+                }
+                existing.state != "syncing" -> {
+                    dao.upsert(
+                        existing.copy(
+                            payloadJson = draft.toQueueJson().toString(),
+                            state = "queued",
+                            attemptCount = 0,
+                            updatedAt = System.currentTimeMillis(),
+                            lastError = null,
+                        ),
+                    )
+                    true
+                }
+                else -> false
+            }
         }
+        if (changed) SyncScheduler.schedule(context)
         return localHike(hikeId, draft)
     }
 
@@ -515,12 +652,10 @@ class FieldOperationQueue(private val context: Context) {
         // create's original payload before it marks that row as syncing; rewriting the row here
         // could then be deleted with the stale create and lose the user's title. A queued update
         // remains visible in local overlays immediately and is ordered after its create.
-        coalesce(OperationKind.UpdateHike, hikeId)
         enqueueDuringSync(OperationKind.UpdateHike, hikeId, null, draft.toQueueJson())
     }
 
     suspend fun queueArchive(hikeId: String, archived: Boolean) {
-        coalesce(OperationKind.ArchiveHike, hikeId)
         enqueue(
             OperationKind.ArchiveHike,
             hikeId,
@@ -534,32 +669,30 @@ class FieldOperationQueue(private val context: Context) {
         val payload = JSONObject()
             .put("photo_id", photoId ?: JSONObject.NULL)
             .put("cover_url", coverUrl)
-        // Do not take fieldSyncMutex here. The sync worker deliberately holds it while a
-        // batch drains, which used to leave cover changes waiting behind hundreds of uploads.
-        // Room provides the atomic replacement, and the worker re-reads this table after each
-        // operation, so it can safely discover the latest cover intent while already running.
-        database.withTransaction {
-            if (dao.find(OperationKind.DeleteHike, hikeId) != null) {
-                throw IOException("This hike is already being deleted.")
+        AccountSignOutTransition.writeDuringSync {
+            database.withTransaction {
+                if (dao.find(OperationKind.DeleteHike, hikeId) != null) {
+                    throw IOException("This hike is already being deleted.")
+                }
+                dao.deleteReplaceable(OperationKind.SetHikeCover, hikeId)
+                dao.upsert(
+                    PendingOperationEntity(
+                        id = UUID.randomUUID().toString(),
+                        kind = OperationKind.SetHikeCover,
+                        entityId = hikeId,
+                        parentId = null,
+                        payloadJson = payload.toString(),
+                        localFilePath = null,
+                        contentType = null,
+                        fileName = null,
+                        state = "queued",
+                        attemptCount = 0,
+                        createdAt = now,
+                        updatedAt = now,
+                        lastError = null,
+                    ),
+                )
             }
-            dao.deleteReplaceable(OperationKind.SetHikeCover, hikeId)
-            dao.upsert(
-                PendingOperationEntity(
-                    id = UUID.randomUUID().toString(),
-                    kind = OperationKind.SetHikeCover,
-                    entityId = hikeId,
-                    parentId = null,
-                    payloadJson = payload.toString(),
-                    localFilePath = null,
-                    contentType = null,
-                    fileName = null,
-                    state = "queued",
-                    attemptCount = 0,
-                    createdAt = now,
-                    updatedAt = now,
-                    lastError = null,
-                ),
-            )
         }
         SyncScheduler.schedule(context)
     }
@@ -571,6 +704,7 @@ class FieldOperationQueue(private val context: Context) {
         queueForReview: Boolean,
         scheduleSync: Boolean = true,
     ): Photo = withContext(Dispatchers.IO) {
+        AccountSignOutTransition.requireWritable()
         val photoId = UUID.randomUUID().toString()
         val selectedContentType = selectedMediaContentType(context, uri)
         val isVideo = selectedContentType.startsWith("video/")
@@ -653,6 +787,7 @@ class FieldOperationQueue(private val context: Context) {
     }
 
     suspend fun queueRoute(hikeId: String, uri: Uri) = withContext(Dispatchers.IO) {
+        AccountSignOutTransition.requireWritable()
         val filename = selectedFileName(context, uri) ?: "route.tcx"
         if (!filename.lowercase(Locale.US).endsWith(".tcx") && !filename.lowercase(Locale.US).endsWith(".tcx.txt")) {
             throw IOException("Choose a .tcx or .tcx.txt route file.")
@@ -674,6 +809,7 @@ class FieldOperationQueue(private val context: Context) {
     }
 
     suspend fun queueRecordedRoute(hikeId: String, route: RecordedRouteUpload) = withContext(Dispatchers.IO) {
+        AccountSignOutTransition.requireWritable()
         if (!route.file.exists()) throw IOException("The recorded route is no longer available on this phone.")
         if (route.file.length() > MAX_LOCAL_ROUTE_BYTES) throw IOException("Recorded routes must be 30 MB or smaller.")
         val operationEntityId = "recorded-route:$hikeId"
@@ -686,7 +822,7 @@ class FieldOperationQueue(private val context: Context) {
             .put("distance_miles", route.distanceMiles)
             .put("track_point_count", route.pointCount)
             .put("route_segments", route.routeSegments.toJson())
-        fieldSyncMutex.withLock {
+        AccountSignOutTransition.mutate {
             try {
                 route.file.inputStream().use { input ->
                     temporary.outputStream().use { output -> input.copyTo(output) }
@@ -750,9 +886,9 @@ class FieldOperationQueue(private val context: Context) {
         }
 
     suspend fun queueCaption(photoId: String, hikeId: String?, caption: String) {
-        val updatedPendingUpload = fieldSyncMutex.withLock {
+        val updatedPendingUpload = AccountSignOutTransition.mutate {
             val pendingUpload = dao.find(OperationKind.UploadPhoto, photoId)
-            if (pendingUpload == null || pendingUpload.state == "syncing") return@withLock false
+            if (pendingUpload == null || pendingUpload.state == "syncing") return@mutate false
             val targetHikeId = pendingUpload.parentId
             if (targetHikeId != null && dao.find(OperationKind.DeleteHike, targetHikeId) != null) {
                 throw IOException("This hike is already being deleted.")
@@ -774,7 +910,6 @@ class FieldOperationQueue(private val context: Context) {
             SyncScheduler.schedule(context)
             return
         }
-        coalesce(OperationKind.UpdateCaption, photoId)
         enqueue(
             OperationKind.UpdateCaption,
             photoId,
@@ -784,23 +919,47 @@ class FieldOperationQueue(private val context: Context) {
     }
 
     suspend fun queueDeletePhoto(photoId: String, hikeId: String?) {
-        FoodUsePreferences(context).invalidatePhotoIdentity(photoId)
-        val pendingUpload = dao.find(OperationKind.UploadPhoto, photoId)
-        if (pendingUpload != null && pendingUpload.state != "syncing") {
-            pendingUpload.localFilePath?.let { path ->
-                val localFile = File(path)
-                if (localFile.exists() && !localFile.delete()) {
-                    throw IOException("Could not remove this unsynced photo from the phone.")
+        val removedLocalUpload = AccountSignOutTransition.mutate {
+            FoodUsePreferences(context).invalidatePhotoIdentity(photoId)
+            val pendingUpload = dao.find(OperationKind.UploadPhoto, photoId)
+            if (pendingUpload != null && pendingUpload.state != "syncing") {
+                pendingUpload.localFilePath?.let { path ->
+                    val localFile = File(path)
+                    if (localFile.exists() && !localFile.delete()) {
+                        throw IOException("Could not remove this unsynced photo from the phone.")
+                    }
                 }
+                dao.delete(pendingUpload.id)
+                dao.deleteReplaceable(OperationKind.AssignKnownSpecies, photoId)
+                true
+            } else {
+                database.withTransaction {
+                    dao.deleteReplaceable(OperationKind.UpdateCaption, photoId)
+                    dao.deleteReplaceable(OperationKind.QueueSpeciesReview, photoId)
+                    dao.deleteReplaceable(OperationKind.AssignKnownSpecies, photoId)
+                    val now = System.currentTimeMillis()
+                    dao.upsert(
+                        PendingOperationEntity(
+                            id = UUID.randomUUID().toString(),
+                            kind = OperationKind.DeletePhoto,
+                            entityId = photoId,
+                            parentId = hikeId,
+                            payloadJson = JSONObject().toString(),
+                            localFilePath = null,
+                            contentType = null,
+                            fileName = null,
+                            state = "queued",
+                            attemptCount = 0,
+                            createdAt = now,
+                            updatedAt = now,
+                            lastError = null,
+                        ),
+                    )
+                }
+                false
             }
-            dao.delete(pendingUpload.id)
-            coalesce(OperationKind.AssignKnownSpecies, photoId)
-            return
         }
-        coalesce(OperationKind.UpdateCaption, photoId)
-        coalesce(OperationKind.QueueSpeciesReview, photoId)
-        coalesce(OperationKind.AssignKnownSpecies, photoId)
-        enqueue(OperationKind.DeletePhoto, photoId, hikeId, JSONObject())
+        if (!removedLocalUpload) SyncScheduler.schedule(context)
     }
 
     suspend fun queueSpeciesReview(
@@ -826,7 +985,7 @@ class FieldOperationQueue(private val context: Context) {
     ) {
         val distinctSelections = selections.distinctBy(SpeciesReviewSelection::photoId)
         if (distinctSelections.isEmpty()) return
-        fieldSyncMutex.withLock {
+        AccountSignOutTransition.mutate {
             database.withTransaction {
                 distinctSelections.forEach { selection ->
                     val pendingUpload = dao.find(OperationKind.UploadPhoto, selection.photoId)
@@ -920,8 +1079,6 @@ class FieldOperationQueue(private val context: Context) {
         scientificName: String,
     ) {
         FoodUsePreferences(context).invalidatePhotoIdentity(photoId)
-        coalesce(OperationKind.AssignKnownSpecies, photoId)
-        coalesce(OperationKind.QueueSpeciesReview, photoId)
         enqueue(
             OperationKind.AssignKnownSpecies,
             photoId,
@@ -941,7 +1098,6 @@ class FieldOperationQueue(private val context: Context) {
         scheduleSync: Boolean = true,
     ) {
         FoodUsePreferences(context).invalidatePhotoIdentity(item.photo.id)
-        coalesce(OperationKind.ReviewDecision, item.id)
         val payload = JSONObject()
             .put("action", action)
             .put("observation_id", item.observationId ?: JSONObject.NULL)
@@ -959,7 +1115,6 @@ class FieldOperationQueue(private val context: Context) {
     }
 
     suspend fun queueQuestFocus(questId: String, focusTaxonIds: List<Long>) {
-        coalesce(OperationKind.UpdateSpeciesQuest, questId)
         enqueue(
             OperationKind.UpdateSpeciesQuest,
             questId,
@@ -969,16 +1124,20 @@ class FieldOperationQueue(private val context: Context) {
     }
 
     suspend fun retryAttention(scheduleSync: Boolean = true) {
-        dao.retryAttention(System.currentTimeMillis())
+        AccountSignOutTransition.mutate {
+            dao.retryAttention(System.currentTimeMillis())
+        }
         if (scheduleSync) SyncScheduler.schedule(context)
     }
 
     suspend fun retryAuthenticationAttention(scheduleSync: Boolean = true) {
-        dao.retryAuthenticationAttention(System.currentTimeMillis())
+        AccountSignOutTransition.mutate {
+            dao.retryAuthenticationAttention(System.currentTimeMillis())
+        }
         if (scheduleSync) SyncScheduler.schedule(context)
     }
 
-    suspend fun discardAttention() = fieldSyncMutex.withLock {
+    suspend fun discardAttention() = AccountSignOutTransition.mutate {
         dao.listAttention().forEach { operation ->
             val discardedOperations = if (operation.kind == OperationKind.DeleteHike) {
                 dao.listForHike(operation.entityId)
@@ -1244,10 +1403,6 @@ class FieldOperationQueue(private val context: Context) {
             operation.entityId to List(ids?.length() ?: 0) { index -> ids!!.optLong(index) }
         }
 
-    private suspend fun coalesce(kind: String, entityId: String) {
-        dao.deleteReplaceable(kind, entityId)
-    }
-
     private suspend fun enqueue(
         kind: String,
         entityId: String,
@@ -1257,7 +1412,7 @@ class FieldOperationQueue(private val context: Context) {
         contentType: String? = null,
         fileName: String? = null,
         scheduleSync: Boolean = true,
-    ) = fieldSyncMutex.withLock {
+    ) = AccountSignOutTransition.mutate {
         val targetHikeId = parentId ?: entityId.takeIf {
             kind in setOf(
                 OperationKind.CreateHike,
@@ -1271,23 +1426,26 @@ class FieldOperationQueue(private val context: Context) {
             throw IOException("This hike is already being deleted.")
         }
         val now = System.currentTimeMillis()
-        dao.upsert(
-            PendingOperationEntity(
-                id = UUID.randomUUID().toString(),
-                kind = kind,
-                entityId = entityId,
-                parentId = parentId,
-                payloadJson = payload.toString(),
-                localFilePath = localFilePath,
-                contentType = contentType,
-                fileName = fileName,
-                state = "queued",
-                attemptCount = 0,
-                createdAt = now,
-                updatedAt = now,
-                lastError = null,
-            ),
-        )
+        database.withTransaction {
+            dao.deleteReplaceable(kind, entityId)
+            dao.upsert(
+                PendingOperationEntity(
+                    id = UUID.randomUUID().toString(),
+                    kind = kind,
+                    entityId = entityId,
+                    parentId = parentId,
+                    payloadJson = payload.toString(),
+                    localFilePath = localFilePath,
+                    contentType = contentType,
+                    fileName = fileName,
+                    state = "queued",
+                    attemptCount = 0,
+                    createdAt = now,
+                    updatedAt = now,
+                    lastError = null,
+                ),
+            )
+        }
         if (scheduleSync) SyncScheduler.schedule(context)
     }
 
@@ -1300,7 +1458,7 @@ class FieldOperationQueue(private val context: Context) {
         contentType: String? = null,
         fileName: String? = null,
         scheduleSync: Boolean = true,
-    ) {
+    ) = AccountSignOutTransition.writeDuringSync {
         val targetHikeId = parentId ?: entityId.takeIf {
             kind in setOf(
                 OperationKind.CreateHike,
@@ -1312,9 +1470,11 @@ class FieldOperationQueue(private val context: Context) {
         val now = System.currentTimeMillis()
         try {
             database.withTransaction {
+                AccountSignOutTransition.requireWritable()
                 if (targetHikeId != null && dao.find(OperationKind.DeleteHike, targetHikeId) != null) {
                     throw IOException("This hike is already being deleted.")
                 }
+                dao.deleteReplaceable(kind, entityId)
                 dao.upsert(
                     PendingOperationEntity(
                         id = UUID.randomUUID().toString(),
@@ -1785,6 +1945,7 @@ class FieldSyncEngine(private val context: Context) {
         prioritizedPhotoId: String? = null,
         onProgress: suspend (FieldSyncProgress) -> Unit = {},
     ): Boolean = fieldSyncMutex.withLock {
+        if (AccountSignOutTransition.inProgress) return@withLock true
         try {
             drainLocked(prioritizedPhotoId, onProgress)
         } finally {
@@ -2218,7 +2379,16 @@ class FieldSyncWorker(context: Context, parameters: WorkerParameters) : Coroutin
                 }
             }
         }
-        return if (shouldRetry) Result.retry() else Result.success()
+        if (shouldRetry) return Result.retry()
+        return try {
+            HikeJournalRepository(applicationContext).syncFieldChecklists()
+            Result.success()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            android.util.Log.w("HikeJournalFieldSync", "Checklist sync will retry", error)
+            Result.retry()
+        }
     }
 
     private fun createForegroundInfo(progress: FieldSyncProgress): ForegroundInfo {
@@ -2302,6 +2472,10 @@ object SyncScheduler {
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.SECONDS)
             .build()
         WorkManager.getInstance(context).enqueueUniqueWork(WorkName, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    }
+
+    fun cancel(context: Context) {
+        WorkManager.getInstance(context).cancelUniqueWork(WorkName)
     }
 }
 

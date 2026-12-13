@@ -713,6 +713,57 @@ public struct BriefingSection: Codable, Equatable, Sendable {
     }
 }
 
+public struct BriefingResearchQuestion: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let question: String
+    public let status: String
+    public let tentativeName: String
+    public let evidence: String
+    public let revisitOn: String?
+    public let anchorPhotoURL: String
+    public let anchorPhotoThumbnailURL: String
+
+    public init(
+        id: String,
+        question: String,
+        status: String,
+        tentativeName: String,
+        evidence: String,
+        revisitOn: String?,
+        anchorPhotoURL: String,
+        anchorPhotoThumbnailURL: String
+    ) {
+        self.id = id
+        self.question = question
+        self.status = status
+        self.tentativeName = tentativeName
+        self.evidence = evidence
+        self.revisitOn = revisitOn
+        self.anchorPhotoURL = anchorPhotoURL
+        self.anchorPhotoThumbnailURL = anchorPhotoThumbnailURL
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.domainContainer()
+        let photo = try values.optionalValue(BriefingResearchPhoto.self, "anchorPhoto")
+        self.init(
+            id: values.string("id"),
+            question: values.string("question"),
+            status: values.string("status"),
+            tentativeName: values.string("tentativeName"),
+            evidence: values.string("evidence"),
+            revisitOn: values.optionalString("revisitOn"),
+            anchorPhotoURL: photo?.url ?? "",
+            anchorPhotoThumbnailURL: photo?.thumbnailUrl ?? ""
+        )
+    }
+}
+
+private struct BriefingResearchPhoto: Decodable {
+    let url: String
+    let thumbnailUrl: String
+}
+
 public struct FieldBriefing: Codable, Equatable, Sendable {
     public let areaId: String
     public let areaName: String
@@ -722,6 +773,7 @@ public struct FieldBriefing: Codable, Equatable, Sendable {
     public let targetDate: String
     public let periodLabel: String
     public let sections: [BriefingSection]
+    public let researchQuestions: [BriefingResearchQuestion]
     public let guidance: String
 
     public init(
@@ -733,6 +785,7 @@ public struct FieldBriefing: Codable, Equatable, Sendable {
         targetDate: String,
         periodLabel: String,
         sections: [BriefingSection],
+        researchQuestions: [BriefingResearchQuestion] = [],
         guidance: String
     ) {
         self.areaId = areaId
@@ -743,6 +796,7 @@ public struct FieldBriefing: Codable, Equatable, Sendable {
         self.targetDate = targetDate
         self.periodLabel = periodLabel
         self.sections = sections
+        self.researchQuestions = researchQuestions
         self.guidance = guidance
     }
 
@@ -759,6 +813,7 @@ public struct FieldBriefing: Codable, Equatable, Sendable {
             targetDate: values.string("targetDate"),
             periodLabel: period?.label ?? "",
             sections: try values.array(BriefingSection.self, "sections"),
+            researchQuestions: try values.array(BriefingResearchQuestion.self, "researchQuestions"),
             guidance: values.string("guidance")
         )
     }

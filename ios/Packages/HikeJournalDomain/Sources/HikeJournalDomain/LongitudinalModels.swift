@@ -380,6 +380,7 @@ public struct HikeComparison: Codable, Equatable, Sendable {
     public let onlyB: [ComparisonSpecies]
     public let weatherA: WeatherSnapshot?
     public let weatherB: WeatherSnapshot?
+    public let routeOverlap: RouteOverlap?
     public let guidance: String
 
     public init(
@@ -390,7 +391,8 @@ public struct HikeComparison: Codable, Equatable, Sendable {
         onlyB: [ComparisonSpecies],
         weatherA: WeatherSnapshot?,
         weatherB: WeatherSnapshot?,
-        guidance: String
+        guidance: String,
+        routeOverlap: RouteOverlap? = nil
     ) {
         self.hikeA = hikeA
         self.hikeB = hikeB
@@ -399,6 +401,7 @@ public struct HikeComparison: Codable, Equatable, Sendable {
         self.onlyB = onlyB
         self.weatherA = weatherA
         self.weatherB = weatherB
+        self.routeOverlap = routeOverlap
         self.guidance = guidance
     }
 
@@ -414,7 +417,95 @@ public struct HikeComparison: Codable, Equatable, Sendable {
             onlyB: species?.onlyB ?? [],
             weatherA: weather?.hikeA,
             weatherB: weather?.hikeB,
-            guidance: values.string("guidance")
+            guidance: values.string("guidance"),
+            routeOverlap: try values.optionalValue(RouteOverlap.self, "routeOverlap")
         )
+    }
+}
+
+public struct RouteOverlapMeasures: Codable, Equatable, Sendable {
+    public let lengthMeters: Double
+    public let matchedMeters: Double
+    public let unclearMeters: Double
+    public let percent: Double?
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.domainContainer()
+        lengthMeters = values.double("lengthMeters")
+        matchedMeters = values.double("matchedMeters")
+        unclearMeters = values.double("unclearMeters")
+        percent = values.optionalDouble("percent")
+    }
+}
+
+public struct RouteOverlapSegment: Codable, Equatable, Sendable {
+    public let id: String
+    public let route: String
+    public let state: String
+    public let distanceMeters: Double
+    public let coordinates: [RoutePoint]
+    public let nearbyPhotos: [RouteOverlapPhoto]
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.domainContainer()
+        id = values.string("id")
+        route = values.string("route")
+        state = values.string("state")
+        distanceMeters = values.double("distanceMeters")
+        coordinates = try values.array(RoutePoint.self, "coordinates")
+        nearbyPhotos = try values.array(RouteOverlapPhoto.self, "nearbyPhotos")
+    }
+}
+
+public struct RouteOverlapPhoto: Codable, Equatable, Sendable, Identifiable {
+    public let id: String
+    public let url: String
+    public let caption: String
+    public let takenAt: String?
+    public let speciesNames: [String]
+    public let distanceMeters: Double
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.domainContainer()
+        id = values.string("id")
+        url = values.string("url")
+        caption = values.string("caption")
+        takenAt = values.optionalString("takenAt")
+        speciesNames = try values.array(String.self, "speciesNames")
+        distanceMeters = values.double("distanceMeters")
+    }
+}
+
+public struct RouteOverlap: Codable, Equatable, Sendable {
+    public let methodVersion: String
+    public let corridorMeters: Double
+    public let reliable: Bool
+    public let status: String
+    public let headlinePercent: Double?
+    public let routeA: RouteOverlapMeasures
+    public let routeB: RouteOverlapMeasures
+    public let segments: [RouteOverlapSegment]
+    public let guidance: String
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.domainContainer()
+        methodVersion = values.string("methodVersion")
+        corridorMeters = values.double("corridorMeters")
+        reliable = values.boolean("reliable")
+        status = values.string("status")
+        headlinePercent = values.optionalDouble("headlinePercent")
+        routeA = try values.optionalValue(RouteOverlapMeasures.self, "routeA") ?? RouteOverlapMeasures(lengthMeters: 0, matchedMeters: 0, unclearMeters: 0, percent: nil)
+        routeB = try values.optionalValue(RouteOverlapMeasures.self, "routeB") ?? RouteOverlapMeasures(lengthMeters: 0, matchedMeters: 0, unclearMeters: 0, percent: nil)
+        segments = try values.array(RouteOverlapSegment.self, "segments")
+        guidance = values.string("guidance")
+    }
+}
+
+private extension RouteOverlapMeasures {
+    init(lengthMeters: Double, matchedMeters: Double, unclearMeters: Double, percent: Double?) {
+        self.lengthMeters = lengthMeters
+        self.matchedMeters = matchedMeters
+        self.unclearMeters = unclearMeters
+        self.percent = percent
     }
 }

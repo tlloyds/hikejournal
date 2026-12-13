@@ -153,11 +153,17 @@ internal class PhotoTransferService : Service() {
         var running = false
             private set
 
-        fun beginImport(context: Context) {
-            requests.update { it.begin() }
+        val activeImports: Int get() = requests.value.activeImports
+
+        fun beginImport(context: Context): Boolean {
+            val started = AccountSignOutTransition.beginPhotoImport {
+                requests.update { it.begin() }
+            }
+            if (!started) return false
             runCatching {
                 ContextCompat.startForegroundService(context, Intent(context, PhotoTransferService::class.java))
             }.onFailure { Log.w(TAG, "Android deferred the photo-transfer service", it) }
+            return true
         }
 
         fun photoStaged() = requests.update { it.staged() }

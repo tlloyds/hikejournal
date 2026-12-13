@@ -96,8 +96,17 @@ struct FieldGuideWorkspaceView: View {
                     await journal.refreshFieldGuide()
                 case .quests:
                     await journal.loadQuests()
+                case .checklists:
+                    await journal.refreshFieldGuide()
+                    await journal.refreshFieldChecklists()
+                case .inatUpdates:
+                    await journal.loadInatUpdateCache()
                 case .review, .publish:
                     await journal.loadReviewAndPublishing()
+                case .secondLook:
+                    await journal.loadSecondLook()
+                case .blindSpots:
+                    await journal.loadBlindSpots()
                 case .discover:
                     break
                 }
@@ -142,6 +151,10 @@ struct FieldGuideWorkspaceView: View {
             DiscoveryWorkspace(model: model, journal: journal, initialQuery: search)
         case .quests:
             QuestList(model: model, journal: journal, quests: filteredQuests)
+        case .checklists:
+            FieldChecklistListView(journal: journal, checklists: filteredChecklists)
+        case .inatUpdates:
+            InatUpdatesWorkspace(journal: journal, onConnect: connectINaturalist)
         case .review:
             SpeciesReviewList(
                 journal: journal,
@@ -149,6 +162,10 @@ struct FieldGuideWorkspaceView: View {
                 inatConnected: journal.publishQueue?.connected == true,
                 onConnect: connectINaturalist
             )
+        case .secondLook:
+            SecondLookWorkspace(journal: journal)
+        case .blindSpots:
+            BlindSpotsWorkspace(journal: journal)
         case .publish:
             PublishingWorkspace(
                 journal: journal,
@@ -219,6 +236,19 @@ struct FieldGuideWorkspaceView: View {
         }
     }
 
+    private var filteredChecklists: [FieldChecklist] {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return journal.fieldChecklists }
+        return journal.fieldChecklists.filter { checklist in
+            checklist.title.localizedCaseInsensitiveContains(query)
+                || checklist.entries.contains {
+                    $0.name.localizedCaseInsensitiveContains(query)
+                        || $0.scientificName.localizedCaseInsensitiveContains(query)
+                        || $0.referenceID.localizedCaseInsensitiveContains(query)
+                }
+        }
+    }
+
     private var taxonFilters: [String] {
         ["All"] + Set(journal.species.map(\.iconicTaxonName).filter { !$0.isEmpty }).sorted()
     }
@@ -247,7 +277,13 @@ struct FieldGuideWorkspaceView: View {
         case .guide, .sightings: await journal.refreshFieldGuide()
         case .discover: break
         case .quests: await journal.loadQuests()
+        case .checklists:
+            await journal.refreshFieldGuide()
+            await journal.refreshFieldChecklists()
+        case .inatUpdates: await journal.refreshInatUpdateCheck()
         case .review, .publish: await journal.loadReviewAndPublishing()
+        case .secondLook: await journal.loadSecondLook()
+        case .blindSpots: await journal.loadBlindSpots()
         }
     }
 
@@ -257,7 +293,10 @@ struct FieldGuideWorkspaceView: View {
                 let url = try await journal.inaturalistAuthorizationURL()
                 oauth.start(url: url, callbackScheme: model.configuration.callbackScheme) { callback in
                     if let callback { _ = model.handleDeepLink(callback) }
-                    Task { await journal.loadReviewAndPublishing() }
+                    Task {
+                        await journal.loadReviewAndPublishing()
+                        await journal.continueInatUpdateCheck()
+                    }
                 }
             } catch {
                 oauth.show(error)
@@ -271,7 +310,11 @@ enum FieldWorkspaceSection: String, CaseIterable, Identifiable {
     case sightings
     case discover
     case quests
+    case checklists
+    case inatUpdates
     case review
+    case secondLook
+    case blindSpots
     case publish
 
     var id: String { rawValue }
@@ -281,7 +324,11 @@ enum FieldWorkspaceSection: String, CaseIterable, Identifiable {
         case .sightings: "Sightings"
         case .discover: "Discover"
         case .quests: "Field Quests"
+        case .checklists: "Checklists"
+        case .inatUpdates: "iNaturalist updates"
         case .review: "Species Review"
+        case .secondLook: "Second Look"
+        case .blindSpots: "Blind spots"
         case .publish: "Publish"
         }
     }
@@ -291,7 +338,11 @@ enum FieldWorkspaceSection: String, CaseIterable, Identifiable {
         case .sightings: "binoculars.fill"
         case .discover: "sparkle.magnifyingglass"
         case .quests: "scope"
+        case .checklists: "checklist"
+        case .inatUpdates: "arrow.triangle.2.circlepath.icloud"
         case .review: "checkmark.seal"
+        case .secondLook: "viewfinder"
+        case .blindSpots: "eye"
         case .publish: "arrow.up.circle"
         }
     }
@@ -301,9 +352,455 @@ enum FieldWorkspaceSection: String, CaseIterable, Identifiable {
         case .sightings: "Species, place, or outing"
         case .discover: "Search a park or area"
         case .quests: "Search quests"
+        case .checklists: "Search lists and entries"
+        case .inatUpdates: "Search ID changes"
         case .review: "Search review queue"
+        case .secondLook: "Search related photos and questions"
+        case .blindSpots: "Search evidence gaps"
         case .publish: "Search publishing queue"
         }
+    }
+}
+
+private struct FieldChecklistListView: View {
+    @ObservedObject var journal: JournalStore
+    let checklists: [FieldChecklist]
+    @State private var showingCreate = false
+    @State private var selectedChecklist: FieldChecklist?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("FIELD NOTES")
+                            .font(HikeJournalTheme.label(11))
+                            .tracking(1.4)
+                            .foregroundStyle(HikeJournalTheme.fern)
+                        Text(syncSummary)
+                            .font(HikeJournalTheme.body(13))
+                            .foregroundStyle(HikeJournalTheme.inkMuted)
+                    }
+                    Spacer()
+                    Button { showingCreate = true } label: {
+                        Label("New list", systemImage: "plus")
+                        .font(HikeJournalTheme.bodyMedium(14))
+                    }
+                    .buttonStyle(TrailButtonStyle())
+                }
+
+                if let message = journal.fieldGuideStatusMessage,
+                   message.localizedCaseInsensitiveContains("checklist") {
+                    Text(message)
+                        .font(HikeJournalTheme.body(13))
+                        .foregroundStyle(HikeJournalTheme.trailText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                if checklists.isEmpty {
+                    ContentUnavailableView {
+                        Label("No checklists yet", systemImage: "checklist")
+                    } description: {
+                        Text("Keep places you want to visit and species you hope to find together in one list.")
+                    } actions: {
+                        Button("Create a checklist") { showingCreate = true }
+                            .buttonStyle(TrailButtonStyle())
+                    }
+                    .padding(.top, 36)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(checklists) { checklist in
+                            Button { selectedChecklist = checklist } label: {
+                                checklistRow(checklist)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.vertical, 14)
+                            if checklist.id != checklists.last?.id {
+                                Rectangle()
+                                    .fill(HikeJournalTheme.line)
+                                    .frame(height: 1)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .padding(.bottom, 36)
+        }
+        .sheet(isPresented: $showingCreate) {
+            CreateFieldChecklistSheet { title, kind in
+                Task { _ = await journal.createFieldChecklist(title: title, kind: kind) }
+            }
+        }
+        .sheet(item: $selectedChecklist) { checklist in
+            FieldChecklistDetailSheet(journal: journal, checklistID: checklist.id)
+        }
+    }
+
+    private var syncSummary: String {
+        if journal.fieldChecklistPendingOperationCount > 0 {
+            return "\(journal.fieldChecklistPendingOperationCount) changes waiting to sync"
+        }
+        guard let syncedAt = journal.fieldChecklistLastSyncedAt else { return "Saved on this iPhone" }
+        let minutes = max(0, Int(Date().timeIntervalSince(syncedAt) / 60))
+        return minutes == 0 ? "Synced just now" : "Last synced \(minutes)m ago"
+    }
+
+    @ViewBuilder
+    private func checklistRow(_ checklist: FieldChecklist) -> some View {
+        let completed = checklist.entries.filter { isChecklistEntryComplete($0, kind: checklist.kind) }.count
+        HStack(alignment: .center, spacing: 12) {
+            Image(systemName: checklist.kind == .places ? "mappin.and.ellipse" : "leaf")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(HikeJournalTheme.moss)
+                .frame(width: 28)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(checklist.title)
+                    .font(HikeJournalTheme.bodyMedium(17))
+                    .foregroundStyle(HikeJournalTheme.ink)
+                    .lineLimit(1)
+                Text(checklist.kind == .places ? "PLACES" : "SPECIES")
+                    .font(HikeJournalTheme.label(10))
+                    .tracking(1.1)
+                    .foregroundStyle(HikeJournalTheme.fern)
+            }
+            Spacer(minLength: 8)
+            Text("\(completed) / \(checklist.entries.count)")
+                .font(HikeJournalTheme.bodyMedium(13))
+                .foregroundStyle(HikeJournalTheme.inkMuted)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(HikeJournalTheme.inkMuted.opacity(0.65))
+        }
+        .contentShape(Rectangle())
+    }
+
+    private func isChecklistEntryComplete(_ entry: FieldChecklistEntry, kind: FieldChecklistKind) -> Bool {
+        switch kind {
+        case .places:
+            return journal.hikes.contains { hike in
+                if hike.primaryLocationId == entry.referenceID { return true }
+                guard hike.primaryLocationId == nil || hike.primaryLocationId?.isEmpty == true else { return false }
+                return hike.primaryLocationName.localizedCaseInsensitiveCompare(entry.name) == .orderedSame
+                    || hike.locationName.localizedCaseInsensitiveCompare(entry.name) == .orderedSame
+            }
+        case .species:
+            let exactTaxonID = entry.taxonID ?? Int64(entry.referenceID.replacingOccurrences(of: "inat:", with: ""))
+            return journal.species.contains { species in
+                species.key == entry.referenceID
+                    || exactTaxonID.map { target in
+                        species.taxonId == target || species.assignmentTaxa.contains { $0.taxonId == target }
+                    } == true
+            }
+        }
+    }
+}
+
+private struct CreateFieldChecklistSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var kind: FieldChecklistKind = .places
+    let onCreate: (String, FieldChecklistKind) -> Void
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Checklist name", text: $title)
+                    .textInputAutocapitalization(.words)
+                Picker("List type", selection: $kind) {
+                    Text("Places").tag(FieldChecklistKind.places)
+                    Text("Species").tag(FieldChecklistKind.species)
+                }
+                Text(kind == .places ? "Track parks and places you want to visit." : "Track exact taxa you hope to find, including species outside your guide.")
+                    .font(HikeJournalTheme.body(14))
+                    .foregroundStyle(HikeJournalTheme.inkMuted)
+            }
+            .scrollContentBackground(.hidden)
+            .background(ParchmentBackground())
+            .navigationTitle("New checklist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        onCreate(title.trimmingCharacters(in: .whitespacesAndNewlines), kind)
+                        dismiss()
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
+private struct FieldChecklistDetailSheet: View {
+    @ObservedObject var journal: JournalStore
+    let checklistID: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var title = ""
+    @State private var showingAddEntry = false
+
+    private var checklist: FieldChecklist? { journal.fieldChecklists.first { $0.id == checklistID } }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let checklist {
+                    List {
+                        Section {
+                            TextField("Checklist name", text: $title)
+                                .font(HikeJournalTheme.bodyMedium(17))
+                            Text(checklist.kind == .places ? "Places to visit" : "Species to find")
+                                .font(HikeJournalTheme.body(13))
+                                .foregroundStyle(HikeJournalTheme.inkMuted)
+                            let completed = checklist.entries.filter { isChecklistEntryComplete($0, checklist: checklist) }.count
+                            Text("\(completed) of \(checklist.entries.count) already in your journal")
+                                .font(HikeJournalTheme.bodyMedium(13))
+                                .foregroundStyle(HikeJournalTheme.moss)
+                        }
+                        Section("Entries") {
+                            if checklist.entries.isEmpty {
+                                Text("Add a place or species to begin.")
+                                    .foregroundStyle(HikeJournalTheme.inkMuted)
+                            }
+                            ForEach(checklist.entries.sorted { $0.position < $1.position }) { entry in
+                                HStack(spacing: 10) {
+                                    Image(systemName: isChecklistEntryComplete(entry, checklist: checklist) ? "checkmark.circle.fill" : "circle")
+                                        .foregroundStyle(isChecklistEntryComplete(entry, checklist: checklist) ? HikeJournalTheme.moss : HikeJournalTheme.inkMuted)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(entry.name).foregroundStyle(HikeJournalTheme.ink)
+                                        if !entry.scientificName.isEmpty {
+                                            Text(entry.scientificName)
+                                                .font(HikeJournalTheme.body(13).italic())
+                                                .foregroundStyle(HikeJournalTheme.inkMuted)
+                                        }
+                                    }
+                                    Spacer()
+                                }
+                                .listRowBackground(HikeJournalTheme.paper)
+                            }
+                            .onDelete { offsets in
+                                let ordered = checklist.entries.sorted { $0.position < $1.position }
+                                let removedIDs = Set(offsets.map { ordered[$0].id })
+                                update(checklist, entries: ordered.filter { !removedIDs.contains($0.id) })
+                            }
+                        }
+                    }
+                    .scrollContentBackground(.hidden)
+                    .background(ParchmentBackground())
+                } else {
+                    ContentUnavailableView("Checklist removed", systemImage: "checklist")
+                }
+            }
+            .navigationTitle(checklist?.title ?? "Checklist")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Add entry", systemImage: "plus") { showingAddEntry = true }
+                        Button("Save name", systemImage: "checkmark") {
+                            guard let checklist else { return }
+                            var renamed = checklist
+                            renamed = FieldChecklist(
+                                id: renamed.id, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
+                                kind: renamed.kind, revision: renamed.revision, entries: renamed.entries, deletedAt: nil
+                            )
+                            update(renamed, entries: renamed.entries)
+                        }
+                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Delete checklist", systemImage: "trash", role: .destructive) {
+                            Task {
+                                guard let checklist else { return }
+                                _ = await journal.saveFieldChecklists(journal.fieldChecklists.filter { $0.id != checklist.id })
+                                dismiss()
+                            }
+                        }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                }
+            }
+            .task {
+                if title.isEmpty { title = checklist?.title ?? "" }
+            }
+            .sheet(isPresented: $showingAddEntry) {
+                if let checklist {
+                    AddFieldChecklistEntrySheet(journal: journal, checklist: checklist) { entry in
+                        let current = journal.fieldChecklists.first { $0.id == checklistID } ?? checklist
+                        update(current, entries: current.entries + [entry])
+                    }
+                }
+            }
+        }
+    }
+
+    private func update(_ checklist: FieldChecklist, entries: [FieldChecklistEntry]) {
+        let normalized = entries.enumerated().map { index, entry in
+            FieldChecklistEntry(
+                id: entry.id, checklistID: checklist.id, referenceID: entry.referenceID,
+                name: entry.name, scientificName: entry.scientificName, taxonID: entry.taxonID,
+                position: index, revision: entry.revision, deletedAt: nil
+            )
+        }
+        let updated = FieldChecklist(
+            id: checklist.id, title: checklist.title, kind: checklist.kind,
+            revision: checklist.revision, entries: normalized, deletedAt: nil
+        )
+        Task {
+            _ = await journal.saveFieldChecklists(journal.fieldChecklists.map { $0.id == checklistID ? updated : $0 })
+        }
+    }
+
+    private func isChecklistEntryComplete(_ entry: FieldChecklistEntry, checklist: FieldChecklist) -> Bool {
+        switch checklist.kind {
+        case .places:
+            return journal.hikes.contains { hike in
+                hike.primaryLocationId == entry.referenceID
+                    || ((hike.primaryLocationId == nil || hike.primaryLocationId?.isEmpty == true)
+                        && (hike.primaryLocationName.localizedCaseInsensitiveCompare(entry.name) == .orderedSame
+                            || hike.locationName.localizedCaseInsensitiveCompare(entry.name) == .orderedSame))
+            }
+        case .species:
+            let targetID = entry.taxonID ?? Int64(entry.referenceID.replacingOccurrences(of: "inat:", with: ""))
+            return journal.species.contains { species in
+                species.key == entry.referenceID
+                    || targetID.map { target in
+                        species.taxonId == target || species.assignmentTaxa.contains { $0.taxonId == target }
+                    } == true
+            }
+        }
+    }
+}
+
+private struct AddFieldChecklistEntrySheet: View {
+    @ObservedObject var journal: JournalStore
+    let checklist: FieldChecklist
+    let onAdd: (FieldChecklistEntry) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var results: [FieldChecklistSpeciesSearchResult] = []
+    @State private var isSearching = false
+    @State private var searchError: String?
+    @State private var referenceID = ""
+    @State private var name = ""
+    @State private var scientificName = ""
+    @State private var taxonID = ""
+
+    private let ranks: Set<String> = ["species", "subspecies", "variety", "form", "hybrid"]
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if checklist.kind == .species {
+                    Section("Search iNaturalist") {
+                        TextField("Common or scientific name", text: $query)
+                            .textInputAutocapitalization(.never)
+                        if isSearching { ProgressView("Searching taxa…") }
+                        if let searchError { Text(searchError).foregroundStyle(HikeJournalTheme.trailText) }
+                        ForEach(results.filter { ranks.contains($0.rank) && !containsTaxon($0.taxonID) }) { result in
+                            Button {
+                                onAdd(makeEntry(
+                                    referenceID: "inat:\(result.taxonID)", name: result.commonName,
+                                    scientificName: result.scientificName, taxonID: result.taxonID
+                                ))
+                                dismiss()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(result.commonName).foregroundStyle(HikeJournalTheme.ink)
+                                    Text(result.scientificName).font(HikeJournalTheme.body(13).italic()).foregroundStyle(HikeJournalTheme.inkMuted)
+                                }
+                            }
+                            .listRowBackground(HikeJournalTheme.paper)
+                        }
+                    }
+                    .listRowBackground(HikeJournalTheme.paper)
+                } else {
+                    Section("Places already loaded") {
+                        ForEach(journal.locations.filter { place in
+                            !containsReference(place.id)
+                                && (query.isEmpty || place.name.localizedCaseInsensitiveContains(query))
+                        }) { place in
+                            Button {
+                                onAdd(makeEntry(referenceID: place.id, name: place.name, scientificName: "", taxonID: nil))
+                                dismiss()
+                            } label: {
+                                Label(place.name, systemImage: "mappin.and.ellipse")
+                                    .foregroundStyle(HikeJournalTheme.ink)
+                            }
+                            .listRowBackground(HikeJournalTheme.paper)
+                        }
+                        TextField("Search loaded places", text: $query)
+                    }
+                    .listRowBackground(HikeJournalTheme.paper)
+                }
+
+                Section("Add a saved reference") {
+                    TextField(checklist.kind == .places ? "Place ID" : "Reference ID or inat:taxon", text: $referenceID)
+                        .textInputAutocapitalization(.never)
+                    TextField("Display name", text: $name)
+                    if checklist.kind == .species {
+                        TextField("Scientific name (optional)", text: $scientificName)
+                        TextField("Exact taxon ID (optional)", text: $taxonID)
+                            .keyboardType(.numberPad)
+                    }
+                    Button("Add saved reference") {
+                        let parsedTaxon = Int64(taxonID)
+                            ?? Int64(referenceID.replacingOccurrences(of: "inat:", with: ""))
+                        onAdd(makeEntry(
+                            referenceID: referenceID.trimmingCharacters(in: .whitespacesAndNewlines),
+                            name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                            scientificName: scientificName.trimmingCharacters(in: .whitespacesAndNewlines),
+                            taxonID: parsedTaxon
+                        ))
+                        dismiss()
+                    }
+                    .disabled(referenceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || checklist.kind == .species && Int64(taxonID).map { $0 <= 0 } == true)
+                }
+                .listRowBackground(HikeJournalTheme.paper)
+            }
+            .scrollContentBackground(.hidden)
+            .background(ParchmentBackground())
+            .navigationTitle(checklist.kind == .places ? "Add a place" : "Add a species")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+            }
+            .task(id: query.trimmingCharacters(in: .whitespacesAndNewlines)) {
+                guard checklist.kind == .species else { return }
+                let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard clean.count >= 2 else { results = []; return }
+                isSearching = true
+                searchError = nil
+                do {
+                    try await Task.sleep(for: .milliseconds(350))
+                    results = try await journal.searchFieldChecklistSpecies(clean)
+                } catch is CancellationError {
+                    return
+                } catch {
+                    searchError = "Species search is unavailable. Your saved lists remain available offline."
+                }
+                isSearching = false
+            }
+        }
+    }
+
+    private func containsTaxon(_ id: Int64) -> Bool {
+        checklist.entries.contains { $0.taxonID == id || $0.referenceID == "inat:\(id)" }
+    }
+
+    private func containsReference(_ id: String) -> Bool {
+        checklist.entries.contains { $0.referenceID == id }
+    }
+
+    private func makeEntry(referenceID: String, name: String, scientificName: String, taxonID: Int64?) -> FieldChecklistEntry {
+        FieldChecklistEntry(
+            id: UUID().uuidString.lowercased(), checklistID: checklist.id, referenceID: referenceID,
+            name: name, scientificName: scientificName, taxonID: taxonID, position: checklist.entries.count,
+            revision: 1, deletedAt: nil
+        )
     }
 }
 
@@ -2150,5 +2647,483 @@ private func iconicSymbol(_ value: String) -> String {
     case let text where text.contains("fish"): "fish.fill"
     case let text where text.contains("fung"): "circle.hexagongrid.fill"
     default: "sparkle"
+    }
+}
+
+private struct InatUpdatesWorkspace: View {
+    @ObservedObject var journal: JournalStore
+    let onConnect: () -> Void
+    @State private var selectedIDs: Set<String> = []
+    @State private var batchPreviewOpen = false
+
+    private var selectedCandidates: [InatUpdateCandidate] {
+        journal.inatUpdateJob?.results.filter {
+            selectedIDs.contains($0.id) && $0.inat != nil && $0.state != "unavailable" && $0.state != "pending_accept"
+        } ?? []
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Text("iNaturalist updates")
+                    .font(HikeJournalTheme.display(32, relativeTo: .largeTitle))
+                    .foregroundStyle(HikeJournalTheme.ink)
+                Text("Compare community identifications with your linked journal posts. HikeJournal reads iNaturalist here and never edits the post.")
+                    .font(HikeJournalTheme.body())
+                    .foregroundStyle(HikeJournalTheme.inkMuted)
+
+                Button {
+                    Task { await journal.refreshInatUpdateCheck() }
+                } label: {
+                    Label(journal.isInatUpdateLoading ? "Checking…" : "Check for changes", systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(TrailButtonStyle())
+                .disabled(journal.isInatUpdateLoading)
+
+                if journal.inatUpdatePendingDecisionCount > 0 {
+                    Text("\(journal.inatUpdatePendingDecisionCount) decision\(journal.inatUpdatePendingDecisionCount == 1 ? "" : "s") saved on this iPhone for sync.")
+                        .font(HikeJournalTheme.body())
+                        .foregroundStyle(HikeJournalTheme.trailText)
+                }
+                if let message = journal.inatUpdateMessage {
+                    Text(message)
+                        .font(HikeJournalTheme.body())
+                        .foregroundStyle(HikeJournalTheme.trailText)
+                }
+
+                if let job = journal.inatUpdateJob {
+                    if job.results.filter({ $0.inat != nil }).count > 1 {
+                        HStack(spacing: 14) {
+                            Button("Select all") {
+                                selectedIDs = Set(job.results.filter { $0.inat != nil }.map(\.id))
+                            }
+                            Button("Preview \(selectedCandidates.count) selected") {
+                                batchPreviewOpen = true
+                            }
+                            .disabled(selectedCandidates.isEmpty || journal.isInatUpdateLoading)
+                        }
+                    }
+                    HStack {
+                        Text(updateProgress(job))
+                            .font(HikeJournalTheme.body(14))
+                            .foregroundStyle(HikeJournalTheme.inkMuted)
+                        Spacer()
+                        if ["running", "paused", "reconnect_required"].contains(job.status) {
+                            Button(job.status == "reconnect_required" ? "Reconnect iNaturalist" : "Continue") {
+                                if job.status == "reconnect_required" { onConnect() }
+                                else { Task { await journal.continueInatUpdateCheck() } }
+                            }
+                            .disabled(journal.isInatUpdateLoading)
+                        }
+                    }
+                    if let error = job.error, !error.isEmpty {
+                        Text(error).font(HikeJournalTheme.body(14)).foregroundStyle(HikeJournalTheme.error)
+                    }
+                    if job.results.isEmpty {
+                        ContentUnavailableView(
+                            job.status == "complete" ? "No ID changes found" : "No results yet",
+                            systemImage: "leaf",
+                            description: Text("Results remain available here when the check finishes.")
+                        )
+                    }
+                    ForEach(job.results) { candidate in
+                        InatUpdateCandidateRow(
+                            candidate: candidate,
+                            isSelected: selectedIDs.contains(candidate.id),
+                            onSelection: { selected in
+                                if selected { selectedIDs.insert(candidate.id) }
+                                else { selectedIDs.remove(candidate.id) }
+                            }
+                        ) { decision in
+                            Task { await journal.decideInatUpdate(candidate, decision: decision) }
+                        }
+                    }
+                } else {
+                    Text("Your linked posts and review decisions stay private to your account.")
+                        .font(HikeJournalTheme.body(14))
+                        .foregroundStyle(HikeJournalTheme.inkMuted)
+                }
+            }
+            .padding(22)
+        }
+        .background(ParchmentBackground())
+        .confirmationDialog(
+            "Accept \(selectedCandidates.count) selected changes?",
+            isPresented: $batchPreviewOpen,
+            titleVisibility: .visible
+        ) {
+            Button("Accept in journal") {
+                let preview = selectedCandidates
+                selectedIDs.subtract(preview.map(\.id))
+                Task { await journal.decideInatUpdates(preview, decision: "accept") }
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text(selectedCandidates.map { "\($0.local.commonName ?? $0.local.scientificName ?? "Unknown") → \($0.inat?.commonName ?? "Unknown")" }.joined(separator: "\n"))
+        }
+    }
+
+    private func updateProgress(_ job: InatUpdateJob) -> String {
+        if let checkedAt = job.lastSuccessfulCheckAt, job.status == "complete" {
+            return "Checked \(job.checkedCount) of \(job.totalCount) posts · \(String(checkedAt.prefix(10)))"
+        }
+        return "Checked \(job.checkedCount) of \(job.totalCount) linked posts"
+    }
+}
+
+private struct InatUpdateCandidateRow: View {
+    let candidate: InatUpdateCandidate
+    let isSelected: Bool
+    let onSelection: (Bool) -> Void
+    let decide: (String) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if candidate.inat != nil {
+                Button { onSelection(!isSelected) } label: {
+                    Label(isSelected ? "Selected for batch preview" : "Select for batch preview", systemImage: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(HikeJournalTheme.body(14))
+                }
+            }
+            if let photoURL = URL(string: candidate.photoURL ?? ""), !photoURL.absoluteString.isEmpty {
+                AsyncImage(url: photoURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Rectangle().fill(HikeJournalTheme.line.opacity(0.35))
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 190)
+                .clipped()
+                .accessibilityLabel("Journal photo from \(candidate.outingTitle ?? "outing")")
+            }
+            if candidate.groupedLocalRecords.count > 1 {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(candidate.groupedLocalRecords.enumerated()), id: \.offset) { entry in
+                            let record = entry.element
+                            if let raw = record.photoURL, let url = URL(string: raw), !raw.isEmpty {
+                                AsyncImage(url: url) { image in
+                                    image.resizable().scaledToFill()
+                                } placeholder: {
+                                    Rectangle().fill(HikeJournalTheme.line.opacity(0.35))
+                                }
+                                .frame(width: 82, height: 82)
+                                .clipped()
+                                .accessibilityLabel("Grouped journal photo")
+                            }
+                        }
+                    }
+                }
+            }
+            Text("\(candidate.outingTitle ?? "Everyday sightings") · \(candidate.outingDate ?? "")")
+                .font(HikeJournalTheme.body(14))
+                .foregroundStyle(HikeJournalTheme.inkMuted)
+            Text("Journal: \(candidate.local.commonName ?? candidate.local.scientificName ?? "Unknown name") · \(candidate.local.rank ?? "rank unknown")")
+                .font(HikeJournalTheme.body())
+                .foregroundStyle(HikeJournalTheme.ink)
+
+            if candidate.state == "unavailable" || candidate.inat == nil {
+                Text("The linked post could not be fetched. Your saved identification is unchanged.")
+                    .font(HikeJournalTheme.body(14))
+                    .foregroundStyle(HikeJournalTheme.inkMuted)
+            } else if let remote = candidate.inat {
+                Text("iNaturalist post #\(candidate.inatObservationID) · taxon ID \(remote.taxonID)")
+                    .font(HikeJournalTheme.body(14))
+                    .foregroundStyle(HikeJournalTheme.inkMuted)
+                Text("iNaturalist: \(remote.commonName) · \(remote.scientificName) (\(remote.rank))")
+                    .font(HikeJournalTheme.body())
+                    .foregroundStyle(HikeJournalTheme.trailText)
+                Text("\((candidate.changeKind ?? "change").replacingOccurrences(of: "_", with: " ")) · \(remote.qualityGrade) · updated \(remote.observationUpdatedAt ?? "date unavailable")")
+                    .font(HikeJournalTheme.body(14))
+                    .foregroundStyle(HikeJournalTheme.inkMuted)
+                if let community = remote.communityTaxonID, community != remote.taxonID {
+                    Text("Community ID: \(community)").font(HikeJournalTheme.body(14)).foregroundStyle(HikeJournalTheme.inkMuted)
+                }
+                if let uri = URL(string: remote.uri), !remote.uri.isEmpty {
+                    Link("View on iNaturalist", destination: uri).font(HikeJournalTheme.body(14))
+                }
+                if candidate.groupedLocalRecords.count > 1 {
+                    Text("This post links to \(candidate.groupedLocalRecords.count) journal photos.")
+                        .font(HikeJournalTheme.body(14))
+                        .foregroundStyle(HikeJournalTheme.inkMuted)
+                }
+                if candidate.state == "pending_accept" {
+                    Text("Saved for sync. The journal ID updates after the server verifies this comparison.")
+                        .font(HikeJournalTheme.body(14)).foregroundStyle(HikeJournalTheme.trailText)
+                } else {
+                    HStack(spacing: 12) {
+                        Button("Review later") { decide("review_later") }
+                        Button("Keep mine") { decide("keep_mine") }
+                        Button("Accept in journal") { decide("accept") }
+                            .buttonStyle(TrailButtonStyle())
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 14)
+        .overlay(alignment: .bottom) { Rectangle().fill(HikeJournalTheme.line).frame(height: 1) }
+    }
+}
+
+private struct SecondLookWorkspace: View {
+    @ObservedObject var journal: JournalStore
+    @State private var followUpQuestion = "What detail would settle this identification?"
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("SECOND LOOK")
+                        .font(HikeJournalTheme.label(12))
+                        .tracking(1.4)
+                        .foregroundStyle(HikeJournalTheme.fern)
+                    Text("Revisit related photos")
+                        .font(HikeJournalTheme.display(32, relativeTo: .title))
+                        .foregroundStyle(HikeJournalTheme.ink)
+                    Text("A changed identification can surface other confirmed photos that shared its former exact taxon. Every photo stays independent until you choose an action.")
+                        .font(HikeJournalTheme.body(16))
+                        .foregroundStyle(HikeJournalTheme.inkMuted)
+                    if journal.secondLookPendingOperationCount > 0 {
+                        Label("\(journal.secondLookPendingOperationCount) change\(journal.secondLookPendingOperationCount == 1 ? "" : "s") saved on this iPhone", systemImage: "icloud.and.arrow.up")
+                            .font(HikeJournalTheme.body(14))
+                            .foregroundStyle(HikeJournalTheme.trailText)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 20)
+
+                if journal.isSecondLookLoading && journal.secondLookSnapshot.candidates.isEmpty && journal.secondLookSnapshot.questions.isEmpty {
+                    ProgressView("Loading Second Look…").padding(.horizontal, 20)
+                }
+
+                if journal.secondLookSnapshot.candidates.isEmpty {
+                    Text("No related photos are waiting. New opportunities appear after an identification changes.")
+                        .font(HikeJournalTheme.body(15))
+                        .foregroundStyle(HikeJournalTheme.inkMuted)
+                        .padding(.horizontal, 20)
+                } else {
+                    Text("RELATED PHOTOS · \(journal.secondLookSnapshot.candidates.count)")
+                        .font(HikeJournalTheme.label(12))
+                        .tracking(1.1)
+                        .foregroundStyle(HikeJournalTheme.trailText)
+                        .padding(.horizontal, 20)
+                    ForEach(journal.secondLookSnapshot.candidates) { candidate in
+                        VStack(alignment: .leading, spacing: 11) {
+                            Text("You changed \(candidate.formerName.isEmpty ? "an identification" : candidate.formerName). This photo shared the same exact taxon.")
+                                .font(HikeJournalTheme.body(15))
+                                .foregroundStyle(HikeJournalTheme.ink)
+                            HStack(alignment: .top, spacing: 10) {
+                                SecondLookPhotoThumb(photo: candidate.changed.photo, label: "Corrected reference photo")
+                                SecondLookPhotoThumb(photo: candidate.related.photo, label: "Related journal photo")
+                            }
+                            Text("Current ID: \(candidate.related.commonName) · \(candidate.related.rank ?? "rank unknown")")
+                                .font(HikeJournalTheme.body(14))
+                                .foregroundStyle(HikeJournalTheme.inkMuted)
+                            HStack(spacing: 8) {
+                                Button("Keep") { Task { await journal.decideSecondLook(candidate, decision: "keep") } }
+                                Button("Revisit") { Task { await journal.decideSecondLook(candidate, decision: "revisit", question: followUpQuestion) } }
+                                Button("Leave unresolved") { Task { await journal.decideSecondLook(candidate, decision: "leave_unresolved", question: followUpQuestion) } }
+                                Button("Dismiss", role: .destructive) { Task { await journal.decideSecondLook(candidate, decision: "dismiss") } }
+                            }
+                            if !journal.species.isEmpty {
+                                Menu("Change ID") {
+                                    ForEach(journal.species.prefix(30), id: \.key) { species in
+                                        Button("\(species.commonName) · \(species.scientificName)") {
+                                            Task { await journal.decideSecondLook(candidate, decision: "change_id", replacement: species) }
+                                        }
+                                    }
+                                }
+                                .font(HikeJournalTheme.body(14))
+                            }
+                            TextField("What should you check?", text: $followUpQuestion, axis: .vertical)
+                                .font(HikeJournalTheme.body(14))
+                                .textFieldStyle(.roundedBorder)
+                                .lineLimit(2...4)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 13)
+                        .overlay(alignment: .bottom) { Rectangle().fill(HikeJournalTheme.line).frame(height: 1) }
+                    }
+                }
+
+                if !journal.secondLookSnapshot.questions.isEmpty {
+                    Text("OPEN QUESTIONS · \(journal.secondLookSnapshot.questions.count)")
+                        .font(HikeJournalTheme.label(12))
+                        .tracking(1.1)
+                        .foregroundStyle(HikeJournalTheme.trailText)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 12)
+                    ForEach(journal.secondLookSnapshot.questions) { question in
+                        VStack(alignment: .leading, spacing: 9) {
+                            Text(question.question)
+                                .font(HikeJournalTheme.display(22, relativeTo: .title3))
+                                .foregroundStyle(HikeJournalTheme.ink)
+                            if let photo = question.anchorPhoto {
+                                SecondLookPhotoThumb(photo: photo, label: "Question reference photo")
+                                    .frame(height: 150)
+                            }
+                            if !question.evidence.isEmpty {
+                                Text(question.evidence).font(HikeJournalTheme.body(14)).foregroundStyle(HikeJournalTheme.inkMuted)
+                            }
+                            HStack {
+                                if question.status == "snoozed" {
+                                    Button("Reopen") { Task { await journal.updateResearchQuestion(id: question.id, action: "reopen") } }
+                                } else {
+                                    Button("Snooze 30 days") {
+                                        let date = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+                                        let formatted = ISO8601DateFormatter().string(from: date).prefix(10)
+                                        Task { await journal.updateResearchQuestion(id: question.id, action: "snooze", snoozedUntil: String(formatted)) }
+                                    }
+                                }
+                                if let latestPhoto = journal.details.values.flatMap(\.photos).first {
+                                    Button("Link latest photo") {
+                                        Task { await journal.updateResearchQuestion(id: question.id, action: "link_photo", photoID: latestPhoto.id) }
+                                    }
+                                }
+                                Button("Resolve") { Task { await journal.updateResearchQuestion(id: question.id, action: "resolve") } }
+                                Button("Dismiss", role: .destructive) { Task { await journal.updateResearchQuestion(id: question.id, action: "dismiss") } }
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 13)
+                        .overlay(alignment: .bottom) { Rectangle().fill(HikeJournalTheme.line).frame(height: 1) }
+                    }
+                }
+            }
+            .padding(.bottom, 36)
+        }
+        .task { await journal.loadSecondLook() }
+        .refreshable { await journal.loadSecondLook() }
+    }
+}
+
+private struct SecondLookPhotoThumb: View {
+    let photo: SecondLookPhoto?
+    let label: String
+
+    var body: some View {
+        Group {
+            if let photo, let url = URL(string: photo.url.isEmpty ? photo.thumbnailURL : photo.url) {
+                AsyncImage(url: url) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Rectangle().fill(HikeJournalTheme.line.opacity(0.35))
+                }
+            } else {
+                Rectangle().fill(HikeJournalTheme.line.opacity(0.35))
+                    .overlay { Image(systemName: "leaf").foregroundStyle(HikeJournalTheme.fern) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 150)
+        .clipped()
+        .accessibilityLabel(label)
+    }
+}
+
+private struct BlindSpotsWorkspace: View {
+    @ObservedObject var journal: JournalStore
+
+    private let viewChoices: [(String, String)] = [
+        ("whole_plant", "Whole plant"), ("leaf", "Leaf"), ("flower", "Flower"),
+        ("fruit", "Fruit"), ("bark", "Bark"), ("habitat", "Habitat"), ("detail", "Detail")
+    ]
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text("FIELD GUIDE · YOUR RECORD")
+                        .font(HikeJournalTheme.label(12)).tracking(1.3).foregroundStyle(HikeJournalTheme.fern)
+                    Text("Evidence gaps")
+                        .font(HikeJournalTheme.display(34, relativeTo: .largeTitle)).foregroundStyle(HikeJournalTheme.ink)
+                    Text(journal.blindSpotsSnapshot.guidance)
+                        .font(HikeJournalTheme.body(15)).foregroundStyle(HikeJournalTheme.inkMuted)
+                    if journal.blindSpotsPendingOperationCount > 0 {
+                        Label("\(journal.blindSpotsPendingOperationCount) changes saved on this iPhone", systemImage: "icloud.and.arrow.up")
+                            .font(HikeJournalTheme.body(14)).foregroundStyle(HikeJournalTheme.trailText)
+                    }
+                }
+                .padding(.horizontal, 20).padding(.top, 20)
+                if journal.isBlindSpotsLoading && journal.blindSpotsSnapshot.suggestions.isEmpty {
+                    ProgressView("Reviewing your own field notes…").padding(.horizontal, 20)
+                }
+                if journal.blindSpotsSnapshot.suggestions.isEmpty {
+                    Text("No documentation gaps are suggested from the records available.")
+                        .font(HikeJournalTheme.body(15)).foregroundStyle(HikeJournalTheme.inkMuted).padding(.horizontal, 20)
+                }
+                ForEach(journal.blindSpotsSnapshot.suggestions) { suggestion in
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(suggestion.title)
+                            .font(HikeJournalTheme.display(22, relativeTo: .title3)).foregroundStyle(HikeJournalTheme.ink)
+                        Text(suggestion.reason)
+                            .font(HikeJournalTheme.body(14)).foregroundStyle(HikeJournalTheme.inkMuted)
+                        Text("\(suggestion.photoCount) photos · \(suggestion.visitCount) recorded outings")
+                            .font(HikeJournalTheme.label(12)).foregroundStyle(HikeJournalTheme.trailText)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(suggestion.photos.prefix(8)) { photo in
+                                    VStack(alignment: .leading, spacing: 5) {
+                                        AsyncImage(url: URL(string: photo.thumbnailURL.isEmpty ? photo.url : photo.thumbnailURL)) { image in
+                                            image.resizable().scaledToFill()
+                                        } placeholder: {
+                                            Rectangle().fill(HikeJournalTheme.line.opacity(0.35))
+                                        }
+                                        .frame(width: 118, height: 100).clipped()
+                                        Text(photo.checked ? "Checked" : "Not reviewed")
+                                            .font(HikeJournalTheme.label(10)).foregroundStyle(HikeJournalTheme.inkMuted)
+                                        Menu("Tag view") {
+                                            ForEach(viewChoices, id: \.0) { tag, label in
+                                                Button(label) {
+                                                    let tags = Array(Set(photo.viewTags + [tag])).sorted()
+                                                    Task { await journal.updatePhotoViewReview(photoID: photo.id, checked: true, viewTags: tags) }
+                                                }
+                                            }
+                                        }
+                                        .font(HikeJournalTheme.label(11))
+                                    }
+                                }
+                            }
+                        }
+                        HStack(spacing: 10) {
+                            if let photo = suggestion.photos.first {
+                                Button("\(suggestion.nextAction)") {
+                                    Task {
+                                        await journal.createResearchQuestion(
+                                            question: suggestion.nextAction,
+                                            photoID: photo.id,
+                                            evidence: suggestion.reason
+                                        )
+                                    }
+                                }
+                                .buttonStyle(TrailButtonStyle())
+                            }
+                            Button("Snooze") {
+                                let date = Calendar.current.date(byAdding: .day, value: 30, to: Date()) ?? Date()
+                                Task {
+                                    await journal.updateBlindSpotAction(
+                                        subjectKey: suggestion.subjectKey,
+                                        action: "snoozed",
+                                        snoozedUntil: String(ISO8601DateFormatter().string(from: date).prefix(10))
+                                    )
+                                }
+                            }
+                            Button("Not applicable") {
+                                Task { await journal.updateBlindSpotAction(subjectKey: suggestion.subjectKey, action: "not_applicable") }
+                            }
+                            Button("Dismiss", role: .destructive) {
+                                Task { await journal.updateBlindSpotAction(subjectKey: suggestion.subjectKey, action: "dismissed") }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 14)
+                    .overlay(alignment: .bottom) { Rectangle().fill(HikeJournalTheme.line).frame(height: 1) }
+                }
+            }
+            .padding(.bottom, 36)
+        }
+        .task { await journal.loadBlindSpots() }
+        .refreshable { await journal.loadBlindSpots() }
     }
 }

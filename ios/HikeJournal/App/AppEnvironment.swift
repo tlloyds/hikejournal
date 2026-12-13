@@ -156,12 +156,16 @@ final class AppModel: ObservableObject {
             apiClient: environment.syncAPIClient
         )
         self.sync = sync
-        journal = JournalStore(
+        let journal = JournalStore(
             authentication: authentication,
             api: environment.featureAPI ?? UnavailableHikeJournalFeatureAPI(),
             offlineStores: environment.offlineStores,
             sync: sync
         )
+        self.journal = journal
+        sync.onConnectivityReturned = { [weak journal] in
+            await journal?.refreshFieldChecklists()
+        }
         media = MediaAttachmentStore(
             authentication: authentication,
             offlineStores: environment.offlineStores,

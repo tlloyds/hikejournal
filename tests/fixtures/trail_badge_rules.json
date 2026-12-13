@@ -1,0 +1,185 @@
+{
+  "rule_version": "trail-medals-v1",
+  "badges": [
+    {
+      "id": "hikes_1",
+      "metric": "hike_count",
+      "target": 1.0
+    },
+    {
+      "id": "hikes_5",
+      "metric": "hike_count",
+      "target": 5.0
+    },
+    {
+      "id": "hikes_10",
+      "metric": "hike_count",
+      "target": 10.0
+    },
+    {
+      "id": "hikes_25",
+      "metric": "hike_count",
+      "target": 25.0
+    },
+    {
+      "id": "hikes_50",
+      "metric": "hike_count",
+      "target": 50.0
+    },
+    {
+      "id": "hikes_100",
+      "metric": "hike_count",
+      "target": 100.0
+    },
+    {
+      "id": "miles_25",
+      "metric": "total_miles",
+      "target": 25.0
+    },
+    {
+      "id": "miles_100",
+      "metric": "total_miles",
+      "target": 100.0
+    },
+    {
+      "id": "miles_250",
+      "metric": "total_miles",
+      "target": 250.0
+    },
+    {
+      "id": "miles_500",
+      "metric": "total_miles",
+      "target": 500.0
+    },
+    {
+      "id": "miles_1000",
+      "metric": "total_miles",
+      "target": 1000.0
+    },
+    {
+      "id": "long_hike_10",
+      "metric": "longest_hike",
+      "target": 10.0
+    },
+    {
+      "id": "long_hike_20",
+      "metric": "longest_hike",
+      "target": 20.0
+    },
+    {
+      "id": "quests_1",
+      "metric": "completed_quests",
+      "target": 1.0
+    },
+    {
+      "id": "quests_5",
+      "metric": "completed_quests",
+      "target": 5.0
+    },
+    {
+      "id": "quests_10",
+      "metric": "completed_quests",
+      "target": 10.0
+    },
+    {
+      "id": "rare_1",
+      "metric": "rare_finds",
+      "target": 1.0
+    },
+    {
+      "id": "rare_5",
+      "metric": "rare_finds",
+      "target": 5.0
+    },
+    {
+      "id": "species_1",
+      "metric": "species_count",
+      "target": 1.0
+    },
+    {
+      "id": "species_25",
+      "metric": "species_count",
+      "target": 25.0
+    },
+    {
+      "id": "species_50",
+      "metric": "species_count",
+      "target": 50.0
+    },
+    {
+      "id": "species_100",
+      "metric": "species_count",
+      "target": 100.0
+    },
+    {
+      "id": "species_250",
+      "metric": "species_count",
+      "target": 250.0
+    },
+    {
+      "id": "plants_25",
+      "metric": "plants",
+      "target": 25.0
+    },
+    {
+      "id": "plants_50",
+      "metric": "plants",
+      "target": 50.0
+    },
+    {
+      "id": "plants_100",
+      "metric": "plants",
+      "target": 100.0
+    },
+    {
+      "id": "mammals_25",
+      "metric": "mammals",
+      "target": 25.0
+    },
+    {
+      "id": "mammals_50",
+      "metric": "mammals",
+      "target": 50.0
+    },
+    {
+      "id": "mammals_100",
+      "metric": "mammals",
+      "target": 100.0
+    },
+    {
+      "id": "fungi_25",
+      "metric": "fungi",
+      "target": 25.0
+    },
+    {
+      "id": "fungi_50",
+      "metric": "fungi",
+      "target": 50.0
+    },
+    {
+      "id": "fungi_100",
+      "metric": "fungi",
+      "target": 100.0
+    },
+    {
+      "id": "birds_25",
+      "metric": "birds",
+      "target": 25.0
+    },
+    {
+      "id": "birds_50",
+      "metric": "birds",
+      "target": 50.0
+    },
+    {
+      "id": "insects_25",
+      "metric": "insects",
+      "target": 25.0
+    },
+    {
+      "id": "insects_50",
+      "metric": "insects",
+      "target": 50.0
+    }
+  ]
+}

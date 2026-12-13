@@ -24,7 +24,7 @@ LIGHTWEIGHT_OBSERVATION_COLUMNS = (
     "common_name,scientific_name,"
     "confidence,status,is_primary,identified_at,source,observed_on,occurrence_precision,"
     "identification_confidence,identification_provenance,inat_observation_id,inat_observation_url,"
-    "inat_posted_at,inat_photo_attached,"
+    "inat_posted_at,inat_photo_attached,updated_at,"
     "species_log_main_photo:raw_response_json->species_log_main_photo,"
     "wikipedia_url:raw_response_json->taxon_enrichment->>wikipedia_url,"
     "wikipedia_summary:raw_response_json->taxon_enrichment->>wikipedia_summary,"
@@ -369,7 +369,7 @@ class HikeJournalRepository:
         try:
             response = (
                 self.client.table("hike_route_imports")
-                .select("hike_id,track_geojson")
+                .select("hike_id,track_geojson,started_at,updated_at")
                 .in_("hike_id", normalized_ids)
                 .order("created_at", desc=True)
                 .execute()
@@ -385,7 +385,7 @@ class HikeJournalRepository:
                 self.client.table("hike_route_imports")
                 .select(
                     "track_geojson,started_at,duration_seconds,"
-                    "distance_miles,track_point_count"
+                    "distance_miles,track_point_count,updated_at"
                 )
                 .eq("hike_id", hike_id)
                 .limit(1)
@@ -1847,7 +1847,6 @@ class HikeJournalRepository:
             if unlinked_only:
                 query = query.is_("hike_id", "null")
             return query
-
         try:
             return self._select_all_rows(
                 lambda: query_factory(MOBILE_SPECIES_OBSERVATION_COLUMNS),
@@ -1860,6 +1859,38 @@ class HikeJournalRepository:
                 status="confirmed",
                 unlinked_only=unlinked_only,
             )
+
+    def list_inat_sync_observations(
+        self,
+        *,
+        hike_ids: list[str] | None = None,
+        unlinked_only: bool = False,
+    ) -> list[dict[str, Any]]:
+        """Fetch confirmed, posted observations with revisions for safe sync."""
+        normalized_hike_ids = None
+        if hike_ids is not None:
+            normalized_hike_ids = [str(value) for value in hike_ids if str(value).strip()]
+            if not normalized_hike_ids:
+                return []
+
+        def query_factory():
+            query = (
+                self.client.table("species_observations")
+                .select(
+                    "id,photo_id,hike_id,owner_subject,owner_email,taxon_id,species_taxon_id,"
+                    "rank,common_name,scientific_name,iconic_taxon_name,status,inat_observation_id,"
+                    "inat_observation_url,updated_at"
+                )
+                .eq("status", "confirmed")
+                .not_.is_("inat_observation_id", "null")
+            )
+            if normalized_hike_ids is not None:
+                query = query.in_("hike_id", normalized_hike_ids)
+            if unlinked_only:
+                query = query.is_("hike_id", "null")
+            return query
+
+        return self._select_all_rows(query_factory, decorate=False)
 
     def list_mobile_species_detail_observations(self, taxon_id: int | None) -> list[dict[str, Any]]:
         """Filter by the same preferred group ID used by the Field Guide."""
@@ -1907,7 +1938,7 @@ class HikeJournalRepository:
             response = (
                 self.client.table("identification_events")
                 .select(
-                    "id,observation_id,species_taxon_id,taxon_id,scientific_name,common_name,"
+                    "id,observation_id,species_taxon_id,taxon_id,rank,iconic_taxon_name,scientific_name,common_name,"
                     "source,confidence,actor,note,became_current,created_at"
                 )
                 .in_("observation_id", chunk_ids)

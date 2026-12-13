@@ -128,7 +128,7 @@ class BrandDesignReviewTest {
     @Test fun hikesHeaderSearchAndNavigation() {
         rule.setContent { Frame(TopDestination.Archive) {
             LibraryScreen(AppState(hikes = listOf(hike, hike.copy(id = "older", title = "Hidden Pond")), isLoading = false),
-                null, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+                null, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
         } }
         assertHeadingFits("HikeJournal")
         rule.onNodeWithContentDescription("Add hike or everyday sighting").assertIsDisplayed()
@@ -146,12 +146,13 @@ class BrandDesignReviewTest {
         Frame(TopDestination.Species) {
             SpeciesIndexScreen(
                 species = records, hikes = listOf(hike), locations = emptyList(), locationsLoading = false,
-                fieldChecklists = emptyList(), discoveryAreas = emptyList(), nearbySpecies = null, quests = emptyList(),
+                fieldChecklists = emptyList(), unassignedFieldChecklists = emptyList(), unassignedChecklistNeedsReview = false,
+                discoveryAreas = emptyList(), nearbySpecies = null, quests = emptyList(),
                 questMapQuest = null, questMapTaxon = null, questSightingsMap = null, initialNearbyAreaName = null,
                 loading = false, discoveryLoading = false, savingQuest = false, offline = false, discoveryNotice = null,
                 questMapLoading = false, questMapNotice = null, onRefresh = {}, onRefreshDiscovery = {}, onOpenDiscovery = {},
                 onOpenChecklists = {}, onCreateChecklist = { _, _ -> null }, onUpdateChecklist = {},
-                onDeleteChecklist = {}, searchChecklistSpecies = { emptyList() },
+                onDeleteChecklist = {}, onAdoptUnassignedChecklists = {}, searchChecklistSpecies = { emptyList() },
                 onLoadNearby = { _, _, _, _, _, _, _ -> }, onSaveQuest = { _, _, _, _ -> }, onSaveQuestFocus = { _, _ -> },
                 onRenameQuest = { _, _ -> }, onArchiveQuest = {}, onDeleteQuest = {}, onOpenNearbyMap = { _, _ -> },
                 onOpenQuestMap = { _, _ -> }, onRefreshQuestMap = {}, onCloseQuestMap = {}, onInitialAreaConsumed = {},
@@ -509,11 +510,55 @@ class BrandDesignReviewTest {
     @Test fun placeProfileWordmark() {
         rule.setContent { HikeJournalTheme {
             PlaceProfileScreen(null, true, hike.locationName, imageUrl, false, "1 of 5", 7, false,
-                {}, {}, {}, {}, {}, null, null)
+                {}, {}, {}, {}, {}, {}, {}, null, null)
         } }
         assertHeadingFits("HikeJournal")
         rule.onNodeWithText("PLACE PROFILE · 1 of 5").assertIsDisplayed()
         capture("10-place-profile")
+    }
+
+    @Test fun botanicalAtlasShowsRegionalSourcesAndComparesSections() {
+        val atlas = parseBotanicalAtlas(
+            """
+            {
+              "filters":{"year":2026,"ecology_status":null},"offset":0,"limit":100,
+              "grid_meters":100,"total_cell_count":2,"assigned_photo_observations":2,
+              "uncertain_photo_observations":0,"unlocated_photo_observations":0,
+              "route_coverage_complete":true,"guidance":"No record means unknown.",
+              "cells":[
+                {"cell_id":"grid:1","grid_x":1,"grid_y":1,"center_lat":28,"center_lng":-82,
+                 "species_count":1,"visit_count":1,"everyday_count":0,"uncertain_count":0,"route_meters":100,
+                 "species":[{"species_key":"taxon:42","taxon_id":42,"common_name":"Sundew",
+                   "scientific_name":"Drosera example","visit_count":1,"months":[4],"phenophases":["flowering"],
+                   "ecology_label":"native","ecology_region_code":"US-FL","ecology_place_name":"Florida",
+                   "ecology_source":"iNaturalist","ecology_source_url":"https://www.inaturalist.org/taxa/42",
+                   "photos":[],"uncertain_photos":[]}],"cooccurrences":[]},
+                {"cell_id":"grid:2","grid_x":2,"grid_y":1,"center_lat":28.001,"center_lng":-82,
+                 "species_count":1,"visit_count":2,"everyday_count":0,"uncertain_count":0,"route_meters":200,
+                 "species":[{"species_key":"taxon:42","taxon_id":42,"common_name":"Sundew",
+                   "scientific_name":"Drosera example","visit_count":2,"months":[5],"phenophases":[],
+                   "ecology_label":"native","ecology_region_code":"US-FL","ecology_place_name":"Florida",
+                   "ecology_source":"iNaturalist","ecology_source_url":"https://www.inaturalist.org/taxa/42",
+                   "photos":[],"uncertain_photos":[]}],"cooccurrences":[]}
+              ],"unlocated_evidence":[],"places_without_coordinates":[]
+            }
+            """.trimIndent(),
+        )
+        rule.setContent {
+            HikeJournalTheme {
+                BotanicalAtlasScreen("Wetland", atlas, false, false, null, {}, { _, _, _, _, _, _ -> })
+            }
+        }
+
+        val atlasList = rule.onNode(hasScrollToIndexAction())
+        atlasList.performScrollToNode(hasText("Compare this section"))
+        rule.onNodeWithText("Compare this section").performClick()
+        atlasList.performScrollToNode(hasText("Compare this section"))
+        rule.onNodeWithText("Compare this section").performClick()
+        atlasList.performScrollToNode(hasText("SECTION COMPARISON"))
+        rule.onNodeWithText("SECTION COMPARISON").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Shared confirmed plants: Sundew").assertIsDisplayed()
+        rule.onAllNodesWithText("Source: iNaturalist")[0].performScrollTo().assertIsDisplayed()
     }
 
     @Test fun compactDiscoveryCelebration() {
@@ -539,7 +584,7 @@ class BrandDesignReviewTest {
         rule.setContent { Frame(TopDestination.Map) {
             SightingsMapScreen(listOf(sighting), emptyList(), 1,
                 MapBounds(-81.025, 28.645, -81.015, 28.655), emptySet(), false, null, {},
-                { _, _, _, _, _ -> }, {}, {})
+                { _, _, _, _, _ -> }, {}, {}, null)
         } }
         val map = AtomicReference<MapLibreMap>()
         rule.runOnIdle {

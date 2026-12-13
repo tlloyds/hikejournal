@@ -23,6 +23,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
@@ -121,7 +124,11 @@ import com.hikejournal.app.data.Encounter
 import com.hikejournal.app.data.DiscoveryArea
 import com.hikejournal.app.data.DiscoveryTaxon
 import com.hikejournal.app.data.FieldQuest
+import com.hikejournal.app.data.BlindSpotSuggestion
+import com.hikejournal.app.data.BlindSpotsSnapshot
 import com.hikejournal.app.data.FieldChecklist
+import com.hikejournal.app.data.InatUpdateItem
+import com.hikejournal.app.data.InatUpdateJob
 import com.hikejournal.app.data.FieldChecklistKind
 import com.hikejournal.app.data.FieldChecklistSpeciesResult
 import com.hikejournal.app.data.Hike
@@ -186,6 +193,8 @@ fun SpeciesIndexScreen(
     locations: List<HikeLocation>,
     locationsLoading: Boolean,
     fieldChecklists: List<FieldChecklist>,
+    unassignedFieldChecklists: List<FieldChecklist>,
+    unassignedChecklistNeedsReview: Boolean,
     discoveryAreas: List<DiscoveryArea>,
     nearbySpecies: NearbySpecies?,
     quests: List<FieldQuest>,
@@ -208,6 +217,7 @@ fun SpeciesIndexScreen(
     onCreateChecklist: (String, FieldChecklistKind) -> FieldChecklist?,
     onUpdateChecklist: (FieldChecklist) -> Unit,
     onDeleteChecklist: (String) -> Unit,
+    onAdoptUnassignedChecklists: () -> Unit,
     searchChecklistSpecies: suspend (String) -> List<FieldChecklistSpeciesResult>,
     onLoadNearby: (String?, String, Int, List<String>, Double?, Double?, Int) -> Unit,
     onSaveQuest: (String, String?, List<Long>, (FieldQuest) -> Unit) -> Unit,
@@ -224,6 +234,22 @@ fun SpeciesIndexScreen(
     onCollectionPreferencesChange: (SpeciesCollectionPreferences) -> Unit,
     loadSpeciesForComparison: suspend (String, Boolean) -> SpeciesRecord,
     onOpenSpecies: (String, List<SpeciesRecord>, String) -> Unit,
+    inatUpdateJob: InatUpdateJob? = null,
+    inatUpdateLoading: Boolean = false,
+    pendingInatDecisionCount: Int = 0,
+    onStartInatUpdateCheck: () -> Unit = {},
+    onContinueInatUpdateCheck: () -> Unit = {},
+    onDecideInatUpdate: (InatUpdateItem, String) -> Unit = { _, _ -> },
+    onDecideInatUpdateBatch: (List<InatUpdateItem>) -> Unit = {},
+    onConnectInat: () -> Unit = {},
+    blindSpotsSnapshot: BlindSpotsSnapshot = BlindSpotsSnapshot(),
+    blindSpotsLoading: Boolean = false,
+    pendingBlindSpotOperationCount: Int = 0,
+    onLoadBlindSpots: () -> Unit = {},
+    onRefreshBlindSpots: () -> Unit = {},
+    onBlindSpotAction: (BlindSpotSuggestion, String, String?) -> Unit = { _, _, _ -> },
+    onPhotoViewReview: (String, Boolean, List<String>) -> Unit = { _, _, _ -> },
+    onCreateResearchQuestion: (String, String) -> Unit = { _, _ -> },
 ) {
     var mode by remember { mutableStateOf(SpeciesMode.Collection) }
     var speciesSortOpen by remember { mutableStateOf(false) }
@@ -253,6 +279,8 @@ fun SpeciesIndexScreen(
     var nearbyResultLimit by remember { mutableIntStateOf(StandardNearbyLimit) }
     var comparisonKeys by rememberSaveable { mutableStateOf<List<String>?>(null) }
     var comparisonOpen by rememberSaveable { mutableStateOf(false) }
+    var inatUpdatesOpen by rememberSaveable { mutableStateOf(false) }
+    var blindSpotsOpen by rememberSaveable { mutableStateOf(false) }
     val query = collectionPreferences.query
     val speciesSort = collectionPreferences.sort
     val selectedHikeId = collectionPreferences.selectedHikeId
@@ -274,6 +302,31 @@ fun SpeciesIndexScreen(
             onRefresh = onRefreshQuestMap,
         )
         return
+    }
+    if (inatUpdatesOpen) {
+        InatUpdatesDialog(
+            job = inatUpdateJob,
+            loading = inatUpdateLoading,
+            pendingDecisionCount = pendingInatDecisionCount,
+            onStart = onStartInatUpdateCheck,
+            onContinue = onContinueInatUpdateCheck,
+            onDecision = onDecideInatUpdate,
+            onDecisionBatch = onDecideInatUpdateBatch,
+            onConnect = onConnectInat,
+            onDismiss = { inatUpdatesOpen = false },
+        )
+    }
+    if (blindSpotsOpen) {
+        BlindSpotsDialog(
+            snapshot = blindSpotsSnapshot,
+            loading = blindSpotsLoading,
+            pendingCount = pendingBlindSpotOperationCount,
+            onRefresh = onRefreshBlindSpots,
+            onAction = onBlindSpotAction,
+            onPhotoReview = onPhotoViewReview,
+            onCreateQuestion = onCreateResearchQuestion,
+            onDismiss = { blindSpotsOpen = false },
+        )
     }
     LaunchedEffect(nearbySpecies) {
         val availableIds = nearbySpecies?.taxa?.mapTo(mutableSetOf()) { it.taxonId }.orEmpty()
@@ -425,6 +478,33 @@ fun SpeciesIndexScreen(
                     mode = it
                 },
             )
+        }
+        if (mode == SpeciesMode.Collection) {
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TextButton(onClick = { inatUpdatesOpen = true }) {
+                        Icon(Icons.Rounded.CloudSync, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("iNaturalist updates")
+                        if (pendingInatDecisionCount > 0) {
+                            Text(" · $pendingInatDecisionCount pending")
+                        }
+                    }
+                    TextButton(onClick = {
+                        blindSpotsOpen = true
+                        onLoadBlindSpots()
+                    }) {
+                        Text("Blind spots")
+                    }
+                    inatUpdateJob?.lastSuccessfulCheckAt?.let { checkedAt ->
+                        Text("Checked ${checkedAt.take(10)}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                    }
+                }
+            }
         }
         if (!discoveryNotice.isNullOrBlank() && mode != SpeciesMode.Collection && mode != SpeciesMode.Checklists) {
             item {
@@ -979,6 +1059,8 @@ fun SpeciesIndexScreen(
             item {
                 FieldChecklistsContent(
                     checklists = fieldChecklists,
+                    unassignedChecklists = unassignedFieldChecklists,
+                    unassignedNeedsReview = unassignedChecklistNeedsReview,
                     locations = locations,
                     species = species,
                     hikes = hikes,
@@ -987,6 +1069,7 @@ fun SpeciesIndexScreen(
                     onCreate = onCreateChecklist,
                     onUpdate = onUpdateChecklist,
                     onDelete = onDeleteChecklist,
+                    onAdoptUnassigned = onAdoptUnassignedChecklists,
                     onSearchSpecies = searchChecklistSpecies,
                 )
             }
@@ -1255,6 +1338,166 @@ internal fun DiscoveryTaxonPreviewDialog(
             }
         },
         containerColor = Paper,
+    )
+}
+
+@Composable
+private fun InatUpdatesDialog(
+    job: InatUpdateJob?,
+    loading: Boolean,
+    pendingDecisionCount: Int,
+    onStart: () -> Unit,
+    onContinue: () -> Unit,
+    onDecision: (InatUpdateItem, String) -> Unit,
+    onDecisionBatch: (List<InatUpdateItem>) -> Unit,
+    onConnect: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val uriHandler = LocalUriHandler.current
+    val currentStatus = job?.status
+    var selectedIDs by remember(job?.id) { mutableStateOf(emptySet<String>()) }
+    var batchPreviewOpen by remember { mutableStateOf(false) }
+    val selectedItems = job?.results.orEmpty().filter {
+        it.observationId in selectedIDs && it.inat != null && it.state != "unavailable"
+    }
+    if (batchPreviewOpen) {
+        AlertDialog(
+            onDismissRequest = { batchPreviewOpen = false },
+            title = { Text("Review selected changes") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text("Accept ${selectedItems.size} journal identification changes after server verification?")
+                    selectedItems.forEach { item ->
+                        Text("${item.local.commonName} → ${item.inat?.commonName}", modifier = Modifier.padding(top = 8.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    onDecisionBatch(selectedItems)
+                    selectedIDs = emptySet()
+                    batchPreviewOpen = false
+                }, enabled = selectedItems.isNotEmpty() && !loading) { Text("Accept selected") }
+            },
+            dismissButton = { TextButton(onClick = { batchPreviewOpen = false }) { Text("Back") } },
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("iNaturalist updates") },
+        text = {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 560.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Check linked observations for community ID or rank changes. HikeJournal only reads iNaturalist here.")
+                if (job == null) {
+                    Text("No check has run on this account yet.", color = InkMuted)
+                } else {
+                    Text(
+                        when (job.status) {
+                            "complete" -> "Checked ${job.checkedCount} of ${job.totalCount} posts${job.lastSuccessfulCheckAt?.let { " · ${it.take(10)}" } ?: ""}"
+                            "reconnect_required" -> "Reconnect iNaturalist to resume this check."
+                            "paused" -> "Paused after ${job.checkedCount} of ${job.totalCount}. Continue when ready."
+                            else -> "Checking ${job.checkedCount} of ${job.totalCount} linked posts."
+                        },
+                        color = InkMuted,
+                    )
+                }
+                if (pendingDecisionCount > 0) {
+                    Text("$pendingDecisionCount decision${if (pendingDecisionCount == 1) "" else "s"} saved on this phone for sync.", color = TrailText)
+                }
+                job?.error?.let { Text(it, color = TrailText) }
+                if (currentStatus in setOf("running", "paused", "reconnect_required")) {
+                    Button(onClick = if (currentStatus == "reconnect_required") onConnect else onContinue, enabled = !loading) {
+                        if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Text(if (currentStatus == "reconnect_required") "Connect iNaturalist" else "Continue check")
+                    }
+                }
+                val availableItems = job?.results.orEmpty().filter { it.inat != null && it.state != "unavailable" }
+                if (availableItems.size > 1) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { selectedIDs = availableItems.mapTo(mutableSetOf()) { it.observationId } }) { Text("Select all") }
+                        Button(onClick = { batchPreviewOpen = true }, enabled = selectedItems.isNotEmpty() && !loading) {
+                            Text("Preview ${selectedItems.size} selected")
+                        }
+                    }
+                }
+                job?.results.orEmpty().forEach { item ->
+                    HorizontalDivider(color = Line)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                        if (item.photoUrl.isNotBlank()) {
+                            AsyncImage(
+                                model = item.photoUrl,
+                                contentDescription = "Journal photo from ${item.outingTitle}",
+                                modifier = Modifier.size(84.dp).clip(RoundedCornerShape(8.dp)),
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(item.outingTitle, style = MaterialTheme.typography.labelMedium, color = InkMuted)
+                            item.outingDate.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = InkMuted) }
+                            Text("Journal · ${item.local.commonName.ifBlank { item.local.scientificName }} (${item.local.rank.ifBlank { "rank unknown" }})", style = MaterialTheme.typography.bodySmall)
+                            val remote = item.inat
+                            if (item.state == "unavailable" || remote == null) {
+                                Text("This iNaturalist post could not be fetched. The saved ID was kept.", color = InkMuted, style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Checkbox(
+                                        checked = item.observationId in selectedIDs,
+                                        onCheckedChange = { checked ->
+                                            selectedIDs = if (checked) selectedIDs + item.observationId else selectedIDs - item.observationId
+                                        },
+                                        enabled = !loading,
+                                    )
+                                    Text("Select for batch preview", style = MaterialTheme.typography.labelSmall)
+                                }
+                                Text("iNaturalist #${item.inatObservationId} · taxon ${remote.taxonId}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                                Text("iNaturalist · ${remote.commonName} (${remote.rank})", style = MaterialTheme.typography.bodySmall)
+                                Text("${item.changeKind.replace('_', ' ')} · ${remote.qualityGrade.ifBlank { "quality grade unavailable" }}", color = TrailText, style = MaterialTheme.typography.labelSmall)
+                                if (remote.communityTaxonId != null && remote.communityTaxonId != remote.taxonId) {
+                                    Text("Community ID ${remote.communityTaxonId}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = {
+                                        runCatching { uriHandler.openUri(remote.uri) }
+                                    }, enabled = remote.uri.isNotBlank()) { Text("Source") }
+                                    TextButton(onClick = { onDecision(item, "review_later") }, enabled = !loading) { Text("Review later") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton(onClick = { onDecision(item, "keep_mine") }, enabled = !loading) { Text("Keep mine") }
+                                    Button(onClick = { onDecision(item, "accept") }, enabled = !loading) { Text("Accept") }
+                                }
+                                if (item.groupedPhotoIds.size > 1) {
+                                    Text("This post is linked to ${item.groupedPhotoIds.size} journal photos.", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                                }
+                            }
+                        }
+                    }
+                    if (item.groupedPhotos.size > 1) {
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            item.groupedPhotos.forEach { photo ->
+                                AsyncImage(
+                                    model = photo.photoUrl,
+                                    contentDescription = "Linked journal photo ${photo.photoId}",
+                                    modifier = Modifier.size(72.dp).clip(RoundedCornerShape(6.dp)),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss) { Text("Done") }
+                Button(onClick = onStart, enabled = !loading) { Text("Check for changes") }
+            }
+        },
     )
 }
 
@@ -2225,5 +2468,97 @@ private fun formatSpeciesDate(raw: String?): String {
         LocalDate.parse(raw.take(10)).format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.US))
     } catch (_: Exception) {
         raw.take(10)
+    }
+}
+
+@Composable
+private fun BlindSpotsDialog(
+    snapshot: BlindSpotsSnapshot,
+    loading: Boolean,
+    pendingCount: Int,
+    onRefresh: () -> Unit,
+    onAction: (BlindSpotSuggestion, String, String?) -> Unit,
+    onPhotoReview: (String, Boolean, List<String>) -> Unit,
+    onCreateQuestion: (String, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Paper) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.9f)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("FIELD GUIDE", style = MaterialTheme.typography.labelMedium, color = Moss)
+                    Text("Evidence gaps", style = MaterialTheme.typography.headlineSmall, color = Ink)
+                }
+                IconButton(onClick = onRefresh, enabled = !loading) {
+                    if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.Refresh, "Refresh evidence gaps")
+                }
+            }
+            if (pendingCount > 0) {
+                Text("$pendingCount changes saved on this device. They will retry when connected.",
+                    style = MaterialTheme.typography.bodySmall, color = InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            }
+            Text(snapshot.guidance, style = MaterialTheme.typography.bodySmall, color = InkMuted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+            if (snapshot.suggestions.isEmpty() && loading) {
+                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), color = Moss)
+            }
+            if (snapshot.suggestions.isEmpty() && !loading) {
+                Text("No evidence gaps are suggested from the available records.",
+                    style = MaterialTheme.typography.bodyMedium, color = InkMuted, modifier = Modifier.padding(20.dp))
+            }
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 34.dp),
+            ) {
+                items(snapshot.suggestions, key = { "${it.subjectKey}:${it.gapType}" }) { suggestion ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(suggestion.title, style = MaterialTheme.typography.titleMedium, color = Ink)
+                        Text(suggestion.reason, style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                        Text("${suggestion.photoCount} photos · ${suggestion.visitCount} outings",
+                            style = MaterialTheme.typography.labelSmall, color = TrailText)
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            suggestion.photos.take(8).forEach { photo ->
+                                Column(Modifier.width(142.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    AsyncImage(
+                                        model = photo.thumbnailUrl.ifBlank { photo.url },
+                                        contentDescription = "Evidence photo",
+                                        modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp)).background(Line),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                    Text(if (photo.checked) "Checked" else "Not reviewed", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        listOf(
+                                            "whole_plant" to "Whole plant", "leaf" to "Leaf", "flower" to "Flower",
+                                            "fruit" to "Fruit", "bark" to "Bark", "habitat" to "Habitat", "detail" to "Detail",
+                                        ).forEach { (tag, label) ->
+                                            FilterChip(
+                                                selected = tag in photo.viewTags,
+                                                onClick = { onPhotoReview(photo.id, true, (photo.viewTags + tag).distinct()) },
+                                                label = { Text(label, maxLines = 1) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            suggestion.photos.firstOrNull()?.let { photo ->
+                                TextButton(onClick = { onCreateQuestion(photo.id, suggestion.nextAction) }) { Text("Add to next visit") }
+                            }
+                            TextButton(onClick = {
+                                onAction(suggestion, "snoozed", LocalDate.now().plusDays(30).toString())
+                            }) { Text("Snooze") }
+                            TextButton(onClick = { onAction(suggestion, "not_applicable", null) }) { Text("Not applicable") }
+                            TextButton(onClick = { onAction(suggestion, "dismissed", null) }) { Text("Dismiss") }
+                        }
+                    }
+                    HorizontalDivider(color = Line)
+                }
+            }
+        }
     }
 }

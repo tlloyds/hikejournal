@@ -75,6 +75,8 @@ import java.util.Locale
 @Composable
 internal fun FieldChecklistsContent(
     checklists: List<FieldChecklist>,
+    unassignedChecklists: List<FieldChecklist>,
+    unassignedNeedsReview: Boolean,
     locations: List<HikeLocation>,
     species: List<SpeciesRecord>,
     hikes: List<Hike>,
@@ -83,6 +85,7 @@ internal fun FieldChecklistsContent(
     onCreate: (String, FieldChecklistKind) -> FieldChecklist?,
     onUpdate: (FieldChecklist) -> Unit,
     onDelete: (String) -> Unit,
+    onAdoptUnassigned: () -> Unit,
     onSearchSpecies: suspend (String) -> List<FieldChecklistSpeciesResult>,
 ) {
     var selectedId by remember { mutableStateOf<String?>(null) }
@@ -90,10 +93,16 @@ internal fun FieldChecklistsContent(
     var showAddItems by remember { mutableStateOf(false) }
     var renameChecklist by remember { mutableStateOf<FieldChecklist?>(null) }
     var pendingDelete by remember { mutableStateOf<FieldChecklist?>(null) }
+    var reviewingUnassigned by remember { mutableStateOf(false) }
     val selected = checklists.firstOrNull { it.id == selectedId }
     val progress = selected?.let { checklistProgress(it, hikes, species) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp)) {
         if (selected == null) {
+            if (unassignedChecklists.isNotEmpty() || unassignedNeedsReview) {
+                TextButton(onClick = { reviewingUnassigned = true }) {
+                    Text(if (unassignedNeedsReview) "Review older local checklist data" else "Review checklists saved before sign-in")
+                }
+            }
             Text(
                 "Keep a few field goals together. Visits and finds check themselves off as you log them.",
                 style = MaterialTheme.typography.bodyMedium,
@@ -202,6 +211,41 @@ internal fun FieldChecklistsContent(
                 }
             }
         }
+    }
+    if (reviewingUnassigned) {
+        AlertDialog(
+            onDismissRequest = { reviewingUnassigned = false },
+            title = { Text("Checklists saved on this phone", color = Ink) },
+            text = {
+                Column {
+                    if (unassignedNeedsReview) {
+                        Text("Some original checklist data could not be read. It is still preserved on this phone. Add no lists until that copy has been reviewed.", color = InkMuted)
+                    }
+                    if (unassignedChecklists.isNotEmpty()) {
+                        Text(
+                            unassignedChecklists.joinToString("\n") { "• ${it.title} · ${it.entries.size} ${if (it.entries.size == 1) "item" else "items"}" },
+                            color = InkMuted,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Text(
+                            "These lists have no verified account owner. Attach them only if they belong to the account currently signed in. The phone keeps a recovery copy until the server confirms the import.",
+                            color = InkMuted,
+                            modifier = Modifier.padding(top = 10.dp),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (unassignedChecklists.isNotEmpty() && !unassignedNeedsReview) {
+                    TextButton(onClick = {
+                        reviewingUnassigned = false
+                        onAdoptUnassigned()
+                    }) { Text("Attach to this account") }
+                }
+            },
+            dismissButton = { TextButton(onClick = { reviewingUnassigned = false }) { Text("Keep separate") } },
+            containerColor = Paper,
+        )
     }
 
     if (showCreate) {

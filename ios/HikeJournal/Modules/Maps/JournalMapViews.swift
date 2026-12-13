@@ -17,6 +17,9 @@ struct JournalMapWorkspaceView: View {
     @State private var selectedPoint: MapPointSelection?
     @State private var showsPhotos = true
     @State private var showsRoutes = true
+    @State private var showingPersonalCoverage = false
+    @State private var coverageHikeID = ""
+    @State private var coveragePlaceName = ""
 
     init(model: AppModel) {
         self.model = model
@@ -75,6 +78,9 @@ struct JournalMapWorkspaceView: View {
             }
             .sheet(isPresented: $showingTextAlternative) {
                 MapTextAlternativeView(snapshot: MapAccessibility.snapshot(for: scene))
+            }
+            .sheet(isPresented: $showingPersonalCoverage) {
+                PersonalCoverageView(journal: journal, hikeID: coverageHikeID, placeName: coveragePlaceName)
             }
             .sheet(item: $selectedPoint) { selection in
                 MapPointInspector(selection: selection) {
@@ -187,6 +193,13 @@ struct JournalMapWorkspaceView: View {
                 MapControlButton(title: "Map details", symbol: "list.bullet") {
                     showingTextAlternative = true
                 }
+                if let hike = latestCoverageHike {
+                    MapControlButton(title: "My coverage", symbol: "point.topleft.down.to.point.bottomright.curvepath") {
+                        coverageHikeID = hike.id
+                        coveragePlaceName = hike.locationName.isEmpty ? "Your recorded routes" : hike.locationName
+                        showingPersonalCoverage = true
+                    }
+                }
             }
             .frame(minHeight: 58)
         }
@@ -202,6 +215,13 @@ struct JournalMapWorkspaceView: View {
             tracking: recording.snapshot,
             selectedTrailOverlayIDs: maps.selectedTrailOverlayIDs
         )
+    }
+
+    private var latestCoverageHike: Hike? {
+        let routeHikeIDs = Set(journal.routes.map(\.hikeId))
+        return journal.hikes
+            .filter { !$0.isStandalone && routeHikeIDs.contains($0.id) }
+            .max { $0.hikeDate < $1.hikeDate }
     }
 
     private var accountIdentity: String {

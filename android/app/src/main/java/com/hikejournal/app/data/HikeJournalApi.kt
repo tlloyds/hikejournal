@@ -17,6 +17,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
+import org.json.JSONArray
 import java.io.IOException
 import java.net.URI
 import java.net.URLEncoder
@@ -186,12 +187,180 @@ class HikeJournalApi(private val context: Context) {
         "/v1/hikes/${hikeId.urlEncoded()}/comparison?other_hike_id=${otherHikeId.urlEncoded()}",
     )
 
+    suspend fun getPersonalCoverageJson(hikeId: String): String =
+        request("/v1/hikes/${hikeId.urlEncoded()}/coverage")
+
+    suspend fun getBotanicalAtlasJson(
+        placeId: String,
+        year: Int?,
+        month: Int?,
+        taxonId: Long?,
+        phenophase: String?,
+        ecologyStatus: String? = null,
+        offset: Int = 0,
+        limit: Int = 100,
+    ): String {
+        val path = buildString {
+            append("/v1/botanical-atlas?place_id=${placeId.urlEncoded()}")
+            year?.let { append("&year=$it") }
+            month?.let { append("&month=$it") }
+            taxonId?.let { append("&taxon_id=$it") }
+            phenophase?.takeIf(String::isNotBlank)?.let { append("&phenophase=${it.urlEncoded()}") }
+            ecologyStatus?.takeIf(String::isNotBlank)?.let { append("&ecology_status=${it.urlEncoded()}") }
+            append("&offset=${offset.coerceAtLeast(0)}&limit=${limit.coerceIn(1, 500)}")
+        }
+        return request(path)
+    }
+
+    suspend fun getSecondLookJson(): String = request("/v1/second-look")
+
+    suspend fun decideSecondLookJson(decision: SecondLookDecision): String = request(
+        path = "/v1/second-look/candidates/${decision.candidateId.urlEncoded()}/decision",
+        method = "POST",
+        body = JSONObject()
+            .put("operation_id", decision.operationId)
+            .put("expected_revision", decision.expectedRevision ?: JSONObject.NULL)
+            .put("decision", decision.decision)
+            .put("question", decision.question.takeIf(String::isNotBlank) ?: JSONObject.NULL)
+            .toString()
+            .toRequestBody(jsonMediaType),
+    )
+
+    suspend fun createResearchQuestionJson(
+        operationId: String,
+        questionId: String,
+        question: String,
+        photoId: String?,
+        observationId: String?,
+        hikeId: String?,
+        withdrawConfirmation: Boolean,
+    ): String {
+        val body = JSONObject()
+            .put("operation_id", operationId)
+            .put("question_id", questionId)
+            .put("question", question)
+            .put("photo_id", photoId ?: JSONObject.NULL)
+            .put("observation_id", observationId ?: JSONObject.NULL)
+            .put("hike_id", hikeId ?: JSONObject.NULL)
+            .put("withdraw_confirmation", withdrawConfirmation)
+        return request("/v1/research-questions", "POST", body.toString().toRequestBody(jsonMediaType))
+    }
+
+    suspend fun updateResearchQuestionJson(
+        questionId: String,
+        operationId: String,
+        action: String,
+        photoId: String? = null,
+        note: String = "",
+        snoozedUntil: String? = null,
+    ): String {
+        val body = JSONObject()
+            .put("operation_id", operationId)
+            .put("action", action)
+            .put("photo_id", photoId ?: JSONObject.NULL)
+            .put("resolution_note", note)
+            .put("snoozed_until", snoozedUntil ?: JSONObject.NULL)
+        return request("/v1/research-questions/${questionId.urlEncoded()}", "PUT", body.toString().toRequestBody(jsonMediaType))
+    }
+
+    suspend fun getBlindSpotsJson(): String = request("/v1/field-guide/blind-spots")
+
+    suspend fun getTrailMedalsJson(): String = request("/v1/trail-medals")
+
+    suspend fun reconcileTrailMedalsJson(dryRun: Boolean): String = request(
+        path = "/v1/trail-medals/reconcile",
+        method = "POST",
+        body = JSONObject().put("dry_run", dryRun).toString().toRequestBody(jsonMediaType),
+    )
+
+    suspend fun getYearbookJson(periodType: String, periodStart: String): String = request(
+        "/v1/yearbook?period_type=" + periodType.urlEncoded() + "&period_start=" + periodStart.urlEncoded(),
+    )
+
+    suspend fun saveYearbookEditsJson(
+        periodType: String,
+        periodStart: String,
+        coverPhotoId: String?,
+        hiddenPhotoIds: List<String>,
+        note: String,
+    ): String = request(
+        path = "/v1/yearbook/" + periodType.urlEncoded() + "/" + periodStart.urlEncoded(),
+        method = "PUT",
+        body = JSONObject()
+            .put("cover_photo_id", coverPhotoId ?: JSONObject.NULL)
+            .put("hidden_photo_ids", JSONArray(hiddenPhotoIds.distinct()))
+            .put("note", note.take(500))
+            .toString()
+            .toRequestBody(jsonMediaType),
+    )
+
+    suspend fun updatePhotoViewReviewJson(photoId: String, checked: Boolean, viewTags: List<String>): String = request(
+        path = "/v1/field-guide/photo-reviews/${photoId.urlEncoded()}",
+        method = "PUT",
+        body = JSONObject()
+            .put("checked", checked)
+            .put("view_tags", org.json.JSONArray(viewTags))
+            .toString()
+            .toRequestBody(jsonMediaType),
+    )
+
+    suspend fun updateBlindSpotActionJson(subjectKey: String, action: String, snoozedUntil: String? = null): String = request(
+        path = "/v1/field-guide/blind-spots/${subjectKey.urlEncoded()}",
+        method = "PUT",
+        body = JSONObject()
+            .put("action", action)
+            .put("snoozed_until", snoozedUntil ?: JSONObject.NULL)
+            .toString()
+            .toRequestBody(jsonMediaType),
+    )
+
     suspend fun enrichHikeWeatherJson(hikeId: String, force: Boolean = false): String = request(
         path = "/v1/hikes/${hikeId.urlEncoded()}/weather?force=$force",
         method = "POST",
     )
 
     suspend fun getSpeciesJson(): String = request("/v1/species")
+
+    suspend fun getFieldChecklistsJson(): String = request("/v1/field-checklists")
+
+    suspend fun syncFieldChecklistsJson(operations: JSONArray): String = request(
+        path = "/v1/field-checklists/sync",
+        method = "POST",
+        body = JSONObject().put("operations", operations).toString().toRequestBody(jsonMediaType),
+    )
+
+    suspend fun startInatUpdateCheckJson(): String = request(
+        path = "/v1/inat/updates/check",
+        method = "POST",
+        body = JSONObject().toString().toRequestBody(jsonMediaType),
+    )
+
+    suspend fun getInatUpdateCheckJson(jobId: String): String = request(
+        "/v1/inat/updates/${jobId.urlEncoded()}",
+    )
+
+    suspend fun continueInatUpdateCheckJson(jobId: String): String = request(
+        path = "/v1/inat/updates/${jobId.urlEncoded()}/continue",
+        method = "POST",
+        body = JSONObject().toString().toRequestBody(jsonMediaType),
+    )
+
+    suspend fun decideInatUpdateJson(
+        jobId: String,
+        observationId: String,
+        operationId: String,
+        decision: String,
+    ): String = request(
+        path = "/v1/inat/updates/decision",
+        method = "POST",
+        body = JSONObject()
+            .put("job_id", jobId)
+            .put("observation_id", observationId)
+            .put("operation_id", operationId)
+            .put("decision", decision)
+            .toString()
+            .toRequestBody(jsonMediaType),
+    )
 
     suspend fun getSpeciesDetailJson(key: String): String = request(
         "/v1/species/detail?key=${URLEncoder.encode(key, StandardCharsets.UTF_8.toString())}",

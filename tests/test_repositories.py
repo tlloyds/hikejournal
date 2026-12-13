@@ -332,7 +332,8 @@ def test_mobile_route_projections_scope_and_skip_duplicate_indexed_geometry() ->
     repository = HikeJournalRepository(client=Client())
 
     assert repository.list_mobile_map_route_imports(["hike-1", "hike-2"]) == [route]
-    assert ("select", ("hike_id,track_geojson",)) in calls
+    assert ("select", ("hike_id,track_geojson,started_at,updated_at",)) in calls
+    assert ("order", ("created_at", True)) in calls
     assert ("in", ("hike_id", ["hike-1", "hike-2"])) in calls
     assert not any("track_geom" in str(args) for name, args in calls if name == "select")
 
@@ -357,7 +358,7 @@ def test_mobile_route_projections_scope_and_skip_duplicate_indexed_geometry() ->
     replay_repository = HikeJournalRepository(client=ReplayClient())
     assert replay_repository.get_mobile_hike_route_import("hike-1") == replay_route
     assert ("select", (
-        "track_geojson,started_at,duration_seconds,distance_miles,track_point_count",
+        "track_geojson,started_at,duration_seconds,distance_miles,track_point_count,updated_at",
     )) in calls
     assert ("eq", ("hike_id", "hike-1")) in calls
 

@@ -12,6 +12,22 @@ final class JournalStore: ObservableObject {
     @Published private(set) var routes: [MapRoute] = []
     @Published private(set) var locations: [HikeLocation] = []
     @Published private(set) var quests: [FieldQuest] = []
+    @Published private(set) var fieldChecklists: [FieldChecklist] = []
+    @Published private(set) var fieldChecklistPendingOperationCount = 0
+    @Published private(set) var fieldChecklistLastSyncedAt: Date?
+    @Published private(set) var inatUpdateJob: InatUpdateJob?
+    @Published private(set) var inatUpdatePendingDecisionCount = 0
+    @Published private(set) var isInatUpdateLoading = false
+    @Published private(set) var inatUpdateMessage: String?
+    @Published private(set) var secondLookSnapshot = SecondLookSnapshot(candidates: [], questions: [])
+    @Published private(set) var secondLookPendingOperationCount = 0
+    @Published private(set) var isSecondLookLoading = false
+    @Published private(set) var blindSpotsSnapshot = BlindSpotsSnapshot(suggestions: [], guidance: "")
+    @Published private(set) var blindSpotsPendingOperationCount = 0
+    @Published private(set) var isBlindSpotsLoading = false
+    @Published private(set) var trailMedalHistory: TrailMedalHistorySnapshot?
+    @Published private(set) var yearbookSnapshot: YearbookSnapshot?
+    @Published private(set) var isYearbookLoading = false
     @Published private(set) var discoveryAreas: [DiscoveryArea] = []
     @Published private(set) var nearbySpecies: NearbySpecies?
     @Published private(set) var reviewItems: [ReviewItem] = []
@@ -374,6 +390,871 @@ final class JournalStore: ObservableObject {
         } catch {
             if cached == nil { errorMessage = readable(error) }
         }
+    }
+
+    func refreshFieldChecklists() async {
+        guard let context = await accountContext() else { return }
+        let cached: [FieldChecklist]? = await cachedValue(
+            [FieldChecklist].self,
+            database: context.database,
+            namespace: Cache.fieldChecklists,
+            key: "all"
+        )
+        if let cached { fieldChecklists = cached }
+        fieldChecklistLastSyncedAt = await cachedValue(
+            Date.self,
+            database: context.database,
+            namespace: Cache.fieldChecklists,
+            key: "last-sync"
+        )
+        await syncFieldChecklistOperations(database: context.database)
+        await syncInatUpdateDecisions(database: context.database)
+    }
+
+    func refreshInatUpdateCheck() async {
+        guard let context = await accountContext() else { return }
+        if let cached = await cachedValue(InatUpdateJob.self, database: context.database, namespace: Cache.inatUpdates, key: "job") {
+            inatUpdateJob = cached
+        }
+        isInatUpdateLoading = true
+        defer { isInatUpdateLoading = false }
+        await syncInatUpdateDecisions(database: context.database)
+        do {
+            let job = try await api.startInatUpdateCheck()
+            inatUpdateJob = job
+            try await cache(job, database: context.database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
+            inatUpdateMessage = job.error
+        } catch {
+            inatUpdateMessage = "The comparison is saved on this iPhone. Reconnect to check linked iNaturalist posts."
+        }
+    }
+
+    func loadInatUpdateCache() async {
+        guard let context = await accountContext() else { return }
+        inatUpdateJob = await cachedValue(
+            InatUpdateJob.self,
+            database: context.database,
+            namespace: Cache.inatUpdates,
+            key: "job"
+        )
+        inatUpdatePendingDecisionCount = (await cachedValue(
+            [InatUpdateDecisionRequest].self,
+            database: context.database,
+            namespace: Cache.inatUpdates,
+            key: "pending"
+        ) ?? []).count
+    }
+
+    func continueInatUpdateCheck() async {
+        guard let context = await accountContext(), let jobID = inatUpdateJob?.id else { return }
+        isInatUpdateLoading = true
+        defer { isInatUpdateLoading = false }
+        await syncInatUpdateDecisions(database: context.database)
+        do {
+            let job = try await api.continueInatUpdateCheck(jobID: jobID)
+            inatUpdateJob = job
+            try await cache(job, database: context.database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
+            inatUpdateMessage = job.error
+        } catch {
+            inatUpdateMessage = "The remaining check is saved and will resume when connected."
+        }
+    }
+
+    func decideInatUpdate(_ candidate: InatUpdateCandidate, decision: String) async {
+        guard let context = await accountContext(), let job = inatUpdateJob else { return }
+        let request = InatUpdateDecisionRequest(
+            jobID: job.id,
+            observationID: candidate.observationID,
+            operationID: UUID().uuidString.lowercased(),
+            decision: decision
+        )
+        var pending = await cachedValue(
+            [InatUpdateDecisionRequest].self,
+            database: context.database,
+            namespace: Cache.inatUpdates,
+            key: "pending"
+        ) ?? []
+        pending.append(request)
+        do {
+            try await cache(pending, database: context.database, namespace: Cache.inatUpdates, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+            inatUpdatePendingDecisionCount = pending.count
+            inatUpdateJob = locallyDecided(job, candidateID: candidate.id, decision: decision)
+            try await cache(inatUpdateJob!, database: context.database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
+            await syncInatUpdateDecisions(database: context.database)
+        } catch {
+            inatUpdateMessage = "Your decision could not be saved on this iPhone. Keep this screen open and try again."
+        }
+    }
+
+    func decideInatUpdates(_ candidates: [InatUpdateCandidate], decision: String) async {
+        for candidate in candidates {
+            await decideInatUpdate(candidate, decision: decision)
+        }
+    }
+
+    func loadSecondLook() async {
+        guard let context = await accountContext() else { return }
+        if let cached = await cachedValue(
+            SecondLookSnapshot.self,
+            database: context.database,
+            namespace: Cache.secondLook,
+            key: "snapshot"
+        ) {
+            secondLookSnapshot = cached
+        }
+        await syncSecondLookOperations(database: context.database)
+        isSecondLookLoading = true
+        defer { isSecondLookLoading = false }
+        do {
+            let snapshot = try await api.secondLook()
+            secondLookSnapshot = snapshot
+            try await cache(snapshot, database: context.database, namespace: Cache.secondLook, key: "snapshot", lifetime: 60 * 60 * 24 * 365 * 10)
+            fieldGuideStatusMessage = nil
+        } catch {
+            fieldGuideStatusMessage = "Second Look is showing its saved copy. Changes will retry when connected."
+        }
+    }
+
+    func decideSecondLook(
+        _ candidate: SecondLookCandidate,
+        decision: String,
+        question: String = "",
+        replacement: SpeciesRecord? = nil
+    ) async {
+        guard let context = await accountContext() else { return }
+        let request = SecondLookDecisionRequest(
+            operationID: UUID().uuidString.lowercased(),
+            expectedRevision: candidate.relatedRevision,
+            decision: decision,
+            taxonID: replacement?.taxonId,
+            speciesTaxonID: replacement?.assignmentTaxa.first(where: { $0.rank == "species" })?.taxonId,
+            rank: replacement?.rank,
+            iconicTaxonName: replacement?.iconicTaxonName,
+            commonName: replacement?.commonName,
+            scientificName: replacement?.scientificName,
+            question: question.isEmpty ? nil : question,
+            note: ""
+        )
+        var pending = await cachedValue(
+            [PendingSecondLookDecision].self,
+            database: context.database,
+            namespace: Cache.secondLook,
+            key: "decisions"
+        ) ?? []
+        pending.append(PendingSecondLookDecision(candidateID: candidate.id, request: request))
+        do {
+            try await cache(pending, database: context.database, namespace: Cache.secondLook, key: "decisions", lifetime: 60 * 60 * 24 * 365 * 10)
+            secondLookSnapshot = SecondLookSnapshot(
+                candidates: secondLookSnapshot.candidates.filter { $0.id != candidate.id },
+                questions: secondLookSnapshot.questions
+            )
+            try await cache(secondLookSnapshot, database: context.database, namespace: Cache.secondLook, key: "snapshot", lifetime: 60 * 60 * 24 * 365 * 10)
+            await syncSecondLookOperations(database: context.database)
+        } catch {
+            fieldGuideErrorMessage = "This decision could not be saved on this iPhone. Keep this screen open and try again."
+        }
+    }
+
+    func createResearchQuestion(
+        question: String,
+        photoID: String,
+        observationID: String? = nil,
+        hikeID: String? = nil,
+        tentativeTaxonID: Int64? = nil,
+        tentativeName: String = "",
+        evidence: String = "",
+        withdrawConfirmation: Bool = false
+    ) async {
+        guard let context = await accountContext() else { return }
+        let request = ResearchQuestionCreateRequest(
+            operationID: UUID().uuidString.lowercased(),
+            questionID: UUID().uuidString.lowercased(),
+            question: question,
+            observationID: observationID,
+            photoID: photoID,
+            hikeID: hikeID,
+            tentativeTaxonID: tentativeTaxonID,
+            tentativeName: tentativeName,
+            evidence: evidence,
+            withdrawConfirmation: withdrawConfirmation
+        )
+        var pending = await cachedValue(
+            [ResearchQuestionCreateRequest].self,
+            database: context.database,
+            namespace: Cache.secondLook,
+            key: "creates"
+        ) ?? []
+        pending.append(request)
+        do {
+            try await cache(pending, database: context.database, namespace: Cache.secondLook, key: "creates", lifetime: 60 * 60 * 24 * 365 * 10)
+            secondLookPendingOperationCount += 1
+            await syncSecondLookOperations(database: context.database)
+        } catch {
+            fieldGuideErrorMessage = "The research question could not be saved on this iPhone."
+        }
+    }
+
+    func updateResearchQuestion(id: String, action: String, photoID: String? = nil, note: String = "", snoozedUntil: String? = nil) async {
+        guard let context = await accountContext() else { return }
+        let request = ResearchQuestionUpdateRequest(
+            operationID: UUID().uuidString.lowercased(),
+            action: action,
+            photoID: photoID,
+            resolutionNote: note,
+            snoozedUntil: snoozedUntil
+        )
+        var pending = await cachedValue(
+            [PendingResearchQuestionUpdate].self,
+            database: context.database,
+            namespace: Cache.secondLook,
+            key: "updates"
+        ) ?? []
+        pending.append(PendingResearchQuestionUpdate(questionID: id, request: request))
+        do {
+            try await cache(pending, database: context.database, namespace: Cache.secondLook, key: "updates", lifetime: 60 * 60 * 24 * 365 * 10)
+            secondLookPendingOperationCount += 1
+            await syncSecondLookOperations(database: context.database)
+        } catch {
+            fieldGuideErrorMessage = "The research question change could not be saved on this iPhone."
+        }
+    }
+
+    private func syncYearbookEdits(database: OfflineDatabase) async {
+        var pending = await cachedValue([PendingYearbookEdit].self, database: database, namespace: Cache.yearbook, key: "pending") ?? []
+        guard !pending.isEmpty else { return }
+        var sent = false
+        while let edit = pending.first {
+            do {
+                try await api.saveYearbookEdits(periodType: edit.periodType, periodStart: edit.periodStart, request: edit.request)
+                pending.removeFirst()
+                sent = true
+                try await cache(pending, database: database, namespace: Cache.yearbook, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+            } catch {
+                break
+            }
+        }
+        if sent, let current = yearbookSnapshot {
+            do {
+                let refreshed = try await api.yearbook(periodType: current.period.type, periodStart: current.period.start)
+                yearbookSnapshot = refreshed
+                try await cache(
+                    refreshed,
+                    database: database,
+                    namespace: Cache.yearbook,
+                    key: yearbookKey(periodType: refreshed.period.type, periodStart: refreshed.period.start),
+                    lifetime: 60 * 60 * 24 * 365 * 10
+                )
+            } catch {}
+        }
+    }
+
+    private func yearbookKey(periodType: String, periodStart: String) -> String {
+        periodType + ":" + periodStart
+    }
+
+    private func syncSecondLookOperations(database: OfflineDatabase) async {
+        var decisions = await cachedValue([PendingSecondLookDecision].self, database: database, namespace: Cache.secondLook, key: "decisions") ?? []
+        var creates = await cachedValue([ResearchQuestionCreateRequest].self, database: database, namespace: Cache.secondLook, key: "creates") ?? []
+        var updates = await cachedValue([PendingResearchQuestionUpdate].self, database: database, namespace: Cache.secondLook, key: "updates") ?? []
+        secondLookPendingOperationCount = decisions.count + creates.count + updates.count
+        while let item = decisions.first {
+            do {
+                _ = try await api.decideSecondLook(candidateID: item.candidateID, request: item.request)
+                decisions.removeFirst()
+                try await cache(decisions, database: database, namespace: Cache.secondLook, key: "decisions", lifetime: 60 * 60 * 24 * 365 * 10)
+            } catch let APIClientError.server(statusCode, _, _) where statusCode == 409 || statusCode == 404 {
+                decisions.removeFirst()
+                try? await cache(decisions, database: database, namespace: Cache.secondLook, key: "decisions", lifetime: 60 * 60 * 24 * 365 * 10)
+                fieldGuideStatusMessage = "A related photo changed while this was offline. Refresh Second Look before deciding."
+            } catch {
+                break
+            }
+        }
+        while let item = creates.first {
+            do {
+                _ = try await api.createResearchQuestion(item)
+                creates.removeFirst()
+                try await cache(creates, database: database, namespace: Cache.secondLook, key: "creates", lifetime: 60 * 60 * 24 * 365 * 10)
+            } catch {
+                break
+            }
+        }
+        while let item = updates.first {
+            do {
+                _ = try await api.updateResearchQuestion(id: item.questionID, request: item.request)
+                updates.removeFirst()
+                try await cache(updates, database: database, namespace: Cache.secondLook, key: "updates", lifetime: 60 * 60 * 24 * 365 * 10)
+            } catch let APIClientError.server(statusCode, _, _) where statusCode == 404 || statusCode == 409 {
+                updates.removeFirst()
+                try? await cache(updates, database: database, namespace: Cache.secondLook, key: "updates", lifetime: 60 * 60 * 24 * 365 * 10)
+                fieldGuideStatusMessage = "A research question changed while this was offline. Refresh before retrying."
+            } catch {
+                break
+            }
+        }
+        secondLookPendingOperationCount = decisions.count + creates.count + updates.count
+    }
+
+    func loadBlindSpots() async {
+        guard let context = await accountContext() else { return }
+        if let cached = await cachedValue(BlindSpotsSnapshot.self, database: context.database, namespace: Cache.blindSpots, key: "snapshot") {
+            blindSpotsSnapshot = cached
+        }
+        await syncBlindSpotOperations(database: context.database)
+        isBlindSpotsLoading = true
+        defer { isBlindSpotsLoading = false }
+        do {
+            let snapshot = try await api.blindSpots()
+            blindSpotsSnapshot = snapshot
+            try await cache(snapshot, database: context.database, namespace: Cache.blindSpots, key: "snapshot", lifetime: 60 * 60 * 24 * 365 * 10)
+        } catch {
+            fieldGuideStatusMessage = "Field Guide suggestions are showing their saved copy. Changes will retry when connected."
+        }
+    }
+
+    func loadTrailMedalHistory() async {
+        guard let context = await accountContext() else { return }
+        if let cached = await cachedValue(TrailMedalHistorySnapshot.self, database: context.database, namespace: Cache.trailMedals, key: "history") {
+            trailMedalHistory = cached
+        }
+        do {
+            _ = try await api.trailMedals() // Read-only inference is the dry-run preview.
+            _ = try await api.reconcileTrailMedals(dryRun: false)
+            let snapshot = try await api.trailMedals()
+            trailMedalHistory = snapshot
+            try await cache(snapshot, database: context.database, namespace: Cache.trailMedals, key: "history", lifetime: 60 * 60 * 24 * 365 * 10)
+        } catch {
+            fieldGuideStatusMessage = "Trail Medal history is showing its saved copy. Reconciliation will retry when connected."
+        }
+    }
+
+    func loadYearbook(periodType: String, periodStart: String) async {
+        guard let context = await accountContext() else { return }
+        let key = yearbookKey(periodType: periodType, periodStart: periodStart)
+        if let cached = await cachedValue(YearbookSnapshot.self, database: context.database, namespace: Cache.yearbook, key: key) {
+            yearbookSnapshot = cached
+        }
+        isYearbookLoading = true
+        defer { isYearbookLoading = false }
+        await syncYearbookEdits(database: context.database)
+        do {
+            let snapshot = try await api.yearbook(periodType: periodType, periodStart: periodStart)
+            yearbookSnapshot = snapshot
+            try await cache(snapshot, database: context.database, namespace: Cache.yearbook, key: key, lifetime: 60 * 60 * 24 * 365 * 10)
+        } catch {
+            fieldGuideStatusMessage = "Yearbook is showing its saved edition. Changes will retry when connected."
+        }
+    }
+
+    func saveYearbookEdits(
+        snapshot: YearbookSnapshot,
+        coverPhotoID: String?,
+        hiddenPhotoIDs: [String],
+        note: String
+    ) async {
+        guard let context = await accountContext() else { return }
+        let request = YearbookEditRequest(
+            coverPhotoID: coverPhotoID,
+            hiddenPhotoIDs: Array(Set(hiddenPhotoIDs)).sorted(),
+            note: String(note.prefix(500))
+        )
+        let edit = PendingYearbookEdit(periodType: snapshot.period.type, periodStart: snapshot.period.start, request: request)
+        var pending = await cachedValue([PendingYearbookEdit].self, database: context.database, namespace: Cache.yearbook, key: "pending") ?? []
+        pending.removeAll { $0.id == edit.id }
+        pending.append(edit)
+        do {
+            try await cache(pending, database: context.database, namespace: Cache.yearbook, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+            var updated = snapshot
+            updated.cover.photoID = coverPhotoID
+            updated.cover.note = request.note
+            updated.hiddenPhotoIDs = request.hiddenPhotoIDs
+            var photosByID: [String: YearbookPhoto] = [:]
+            for photo in snapshot.photos + snapshot.hiddenPhotos { photosByID[photo.photoID] = photo }
+            let allPhotos = Array(photosByID.values)
+            updated.photos = allPhotos.filter { !request.hiddenPhotoIDs.contains($0.photoID) }
+            updated.hiddenPhotos = allPhotos.filter { request.hiddenPhotoIDs.contains($0.photoID) }
+            yearbookSnapshot = updated
+            try await cache(
+                updated,
+                database: context.database,
+                namespace: Cache.yearbook,
+                key: yearbookKey(periodType: snapshot.period.type, periodStart: snapshot.period.start),
+                lifetime: 60 * 60 * 24 * 365 * 10
+            )
+            await syncYearbookEdits(database: context.database)
+        } catch {
+            fieldGuideStatusMessage = "Your Yearbook edits are saved on this device and will retry when connected."
+        }
+    }
+
+    func updatePhotoViewReview(photoID: String, checked: Bool, viewTags: [String], note: String = "") async {
+        guard let context = await accountContext() else { return }
+        let request = PhotoViewReviewRequest(checked: checked, viewTags: Array(Set(viewTags)).sorted(), note: note)
+        var pending = await cachedValue([PendingPhotoViewReview].self, database: context.database, namespace: Cache.blindSpots, key: "photo-reviews") ?? []
+        pending.removeAll { $0.photoID == photoID }
+        pending.append(PendingPhotoViewReview(photoID: photoID, request: request))
+        do {
+            try await cache(pending, database: context.database, namespace: Cache.blindSpots, key: "photo-reviews", lifetime: 60 * 60 * 24 * 365 * 10)
+            blindSpotsSnapshot = BlindSpotsSnapshot(
+                suggestions: blindSpotsSnapshot.suggestions.map { suggestion in
+                    var copy = suggestion
+                    // Replace the reviewed evidence in each suggestion while preserving
+                    // all other tags and photos on the cached screen.
+                    copy = BlindSpotSuggestion(
+                        subjectKey: suggestion.subjectKey,
+                        gapType: suggestion.gapType,
+                        title: suggestion.title,
+                        reason: suggestion.reason,
+                        nextAction: suggestion.nextAction,
+                        photoCount: suggestion.photoCount,
+                        visitCount: suggestion.visitCount,
+                        photos: suggestion.photos.map { photo in
+                            photo.id == photoID
+                                ? BlindSpotPhoto(id: photo.id, url: photo.url, thumbnailURL: photo.thumbnailURL, checked: checked, viewTags: request.viewTags)
+                                : photo
+                        }
+                    )
+                    return copy
+                },
+                guidance: blindSpotsSnapshot.guidance
+            )
+            try await cache(blindSpotsSnapshot, database: context.database, namespace: Cache.blindSpots, key: "snapshot", lifetime: 60 * 60 * 24 * 365 * 10)
+            blindSpotsPendingOperationCount += 1
+            await syncBlindSpotOperations(database: context.database)
+        } catch {
+            fieldGuideErrorMessage = "The photo evidence could not be saved on this iPhone."
+        }
+    }
+
+    func updateBlindSpotAction(subjectKey: String, action: String, snoozedUntil: String? = nil) async {
+        guard let context = await accountContext() else { return }
+        let request = BlindSpotActionRequest(action: action, snoozedUntil: snoozedUntil)
+        var pending = await cachedValue([PendingBlindSpotAction].self, database: context.database, namespace: Cache.blindSpots, key: "actions") ?? []
+        pending.removeAll { $0.subjectKey == subjectKey }
+        pending.append(PendingBlindSpotAction(subjectKey: subjectKey, request: request))
+        do {
+            try await cache(pending, database: context.database, namespace: Cache.blindSpots, key: "actions", lifetime: 60 * 60 * 24 * 365 * 10)
+            blindSpotsSnapshot = BlindSpotsSnapshot(
+                suggestions: blindSpotsSnapshot.suggestions.filter { $0.subjectKey != subjectKey },
+                guidance: blindSpotsSnapshot.guidance
+            )
+            try await cache(blindSpotsSnapshot, database: context.database, namespace: Cache.blindSpots, key: "snapshot", lifetime: 60 * 60 * 24 * 365 * 10)
+            blindSpotsPendingOperationCount += 1
+            await syncBlindSpotOperations(database: context.database)
+        } catch {
+            fieldGuideErrorMessage = "The Field Guide action could not be saved on this iPhone."
+        }
+    }
+
+    private func syncBlindSpotOperations(database: OfflineDatabase) async {
+        var reviews = await cachedValue([PendingPhotoViewReview].self, database: database, namespace: Cache.blindSpots, key: "photo-reviews") ?? []
+        var actions = await cachedValue([PendingBlindSpotAction].self, database: database, namespace: Cache.blindSpots, key: "actions") ?? []
+        blindSpotsPendingOperationCount = reviews.count + actions.count
+        while let item = reviews.first {
+            do {
+                _ = try await api.updatePhotoViewReview(photoID: item.photoID, request: item.request)
+                reviews.removeFirst()
+                try await cache(reviews, database: database, namespace: Cache.blindSpots, key: "photo-reviews", lifetime: 60 * 60 * 24 * 365 * 10)
+            } catch {
+                break
+            }
+        }
+        while let item = actions.first {
+            do {
+                _ = try await api.updateBlindSpotAction(subjectKey: item.subjectKey, request: item.request)
+                actions.removeFirst()
+                try await cache(actions, database: database, namespace: Cache.blindSpots, key: "actions", lifetime: 60 * 60 * 24 * 365 * 10)
+            } catch {
+                break
+            }
+        }
+        blindSpotsPendingOperationCount = reviews.count + actions.count
+    }
+
+    private func syncInatUpdateDecisions(database: OfflineDatabase) async {
+        var pending = await cachedValue(
+            [InatUpdateDecisionRequest].self,
+            database: database,
+            namespace: Cache.inatUpdates,
+            key: "pending"
+        ) ?? []
+        inatUpdatePendingDecisionCount = pending.count
+        guard !pending.isEmpty else { return }
+        while let request = pending.first {
+            do {
+                _ = try await api.decideInatUpdate(request)
+                pending.removeFirst()
+                try await cache(pending, database: database, namespace: Cache.inatUpdates, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+                inatUpdatePendingDecisionCount = pending.count
+                if let updated = try? await api.inatUpdateCheck(jobID: request.jobID) {
+                    inatUpdateJob = updated
+                    try? await cache(updated, database: database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
+                }
+            } catch let APIClientError.server(statusCode, message, _) where statusCode == 409 {
+                pending.removeFirst()
+                try? await cache(pending, database: database, namespace: Cache.inatUpdates, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+                inatUpdatePendingDecisionCount = pending.count
+                if let updated = try? await api.inatUpdateCheck(jobID: request.jobID) {
+                    inatUpdateJob = updated
+                    try? await cache(updated, database: database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
+                }
+                inatUpdateMessage = message.isEmpty ? "This record changed while you were offline. Refresh the comparison before deciding." : message
+            } catch {
+                inatUpdateMessage = "Your decision is saved on this iPhone and will retry when connected."
+                break
+            }
+        }
+    }
+
+    private func locallyDecided(_ job: InatUpdateJob, candidateID: String, decision: String) -> InatUpdateJob {
+        let results = job.results.compactMap { candidate -> InatUpdateCandidate? in
+            guard candidate.id == candidateID else { return candidate }
+            if decision == "keep_mine" { return nil }
+            return InatUpdateCandidate(
+                observationID: candidate.observationID,
+                inatObservationID: candidate.inatObservationID,
+                state: decision == "review_later" ? "review_later" : "pending_accept",
+                changeKind: candidate.changeKind,
+                photoID: candidate.photoID,
+                photoURL: candidate.photoURL,
+                outingTitle: candidate.outingTitle,
+                outingDate: candidate.outingDate,
+                local: candidate.local,
+                inat: candidate.inat,
+                groupedLocalRecords: candidate.groupedLocalRecords
+            )
+        }
+        return InatUpdateJob(
+            id: job.id,
+            status: job.status,
+            checkedCount: job.checkedCount,
+            totalCount: job.totalCount,
+            lastSuccessfulCheckAt: job.lastSuccessfulCheckAt,
+            error: job.error,
+            results: results
+        )
+    }
+
+    func searchFieldChecklistSpecies(_ query: String) async throws -> [FieldChecklistSpeciesSearchResult] {
+        let clean = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard clean.count >= 2 else { return [] }
+        var components = URLComponents(string: "https://api.inaturalist.org/v1/taxa/autocomplete")!
+        components.queryItems = [
+            URLQueryItem(name: "q", value: clean),
+            URLQueryItem(name: "per_page", value: "30"),
+        ]
+        guard let url = components.url else { return [] }
+        var request = URLRequest(url: url, timeoutInterval: 12)
+        request.setValue("HikeJournal/iOS", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let response = response as? HTTPURLResponse, (200..<300).contains(response.statusCode) else {
+            throw JournalStoreError.invalidResponse("Species search is unavailable.")
+        }
+        let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let rows = root?["results"] as? [[String: Any]] ?? []
+        let acceptedRanks: Set<String> = ["species", "subspecies", "variety", "form", "hybrid"]
+        return rows.compactMap { row in
+            guard let taxonID = row["id"] as? Int64,
+                  taxonID > 0,
+                  let scientificName = row["name"] as? String,
+                  !scientificName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            let rank = (row["rank"] as? String ?? "").lowercased()
+            guard acceptedRanks.contains(rank) else { return nil }
+            let commonName = (row["preferred_common_name"] as? String)
+                .flatMap { $0.isEmpty ? nil : $0 }
+                ?? scientificName
+            return FieldChecklistSpeciesSearchResult(
+                taxonID: taxonID,
+                commonName: commonName,
+                scientificName: scientificName,
+                rank: rank
+            )
+        }
+    }
+
+    @discardableResult
+    func createFieldChecklist(title: String, kind: FieldChecklistKind) async -> FieldChecklist? {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return nil }
+        let checklist = FieldChecklist(
+            id: UUID().uuidString.lowercased(),
+            title: cleanTitle,
+            kind: kind,
+            revision: 1,
+            entries: [],
+            deletedAt: nil
+        )
+        guard await saveFieldChecklists(fieldChecklists + [checklist]) else { return nil }
+        return fieldChecklists.first { $0.id == checklist.id }
+    }
+
+    @discardableResult
+    func saveFieldChecklists(_ requested: [FieldChecklist]) async -> Bool {
+        guard let context = await accountContext() else { return false }
+        let previous = fieldChecklists
+        let normalized = normalizeChecklistRevisions(previous: previous, requested: requested)
+        do {
+            let operations = checklistOperations(previous: previous, current: normalized)
+            var pending = await cachedValue(
+                [FieldChecklistOperation].self,
+                database: context.database,
+                namespace: Cache.fieldChecklists,
+                key: "pending"
+            ) ?? []
+            pending.append(contentsOf: operations)
+            fieldChecklists = normalized
+            try await cache(normalized, database: context.database, namespace: Cache.fieldChecklists, key: "all", lifetime: 60 * 60 * 24 * 365 * 10)
+            try await cache(pending, database: context.database, namespace: Cache.fieldChecklists, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+            await syncFieldChecklistOperations(database: context.database)
+            return true
+        } catch {
+            errorMessage = readable(error)
+            return false
+        }
+    }
+
+    private func syncFieldChecklistOperations(database: OfflineDatabase) async {
+        guard !activeLoads.contains("field-checklists") else { return }
+        activeLoads.insert("field-checklists")
+        defer { activeLoads.remove("field-checklists") }
+        let localBeforeSync = fieldChecklists
+        do {
+            var pending = await cachedValue(
+                [FieldChecklistOperation].self,
+                database: database,
+                namespace: Cache.fieldChecklists,
+                key: "pending"
+            ) ?? []
+            fieldChecklistPendingOperationCount = pending.count
+            let submitted = pending
+            var results: [FieldChecklistOperationResult] = []
+            if !pending.isEmpty {
+                results = try await api.syncFieldChecklists(pending).results
+                let acknowledged = Set(results.map(\.operationID))
+                pending.removeAll { acknowledged.contains($0.operationID) }
+                try await cache(pending, database: database, namespace: Cache.fieldChecklists, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+                fieldChecklistPendingOperationCount = pending.count
+            }
+            let snapshot = try await api.fieldChecklists()
+            let remote = snapshot.checklists.compactMap { checklist -> FieldChecklist? in
+                guard checklist.deletedAt == nil else { return nil }
+                return FieldChecklist(
+                    id: checklist.id,
+                    title: checklist.title,
+                    kind: checklist.kind,
+                    revision: checklist.revision,
+                    entries: checklist.entries.filter { $0.deletedAt == nil }.sorted {
+                        ($0.position, $0.id) < ($1.position, $1.id)
+                    },
+                    deletedAt: nil
+                )
+            }
+            let conflictedListIDs: Set<String> = Set(results.compactMap { result -> String? in
+                guard result.status == "conflict",
+                      let operation = submitted.first(where: { $0.operationID == result.operationID }),
+                      operation.type == "rename_list" || operation.type == "put_entry" else { return nil }
+                return operation.targetID ?? operation.entry?.checklistID
+            })
+            let conflictOperationIDs = Set(results.filter {
+                ["conflict", "deleted", "missing_parent", "duplicate_reference"].contains($0.status)
+            }.map(\.operationID))
+            let staleLocalData = localBeforeSync.filter { checklist in
+                results.contains { result in
+                    guard conflictOperationIDs.contains(result.operationID),
+                          let operation = submitted.first(where: { $0.operationID == result.operationID }) else { return false }
+                    return operation.targetID == checklist.id || operation.entry?.checklistID == checklist.id
+                }
+            }
+            if !staleLocalData.isEmpty {
+                try await cache(staleLocalData, database: database, namespace: Cache.fieldChecklistConflict, key: "recovery", lifetime: 60 * 60 * 24 * 365 * 10)
+            }
+            let activeRemoteIDs = Set(remote.map(\.id))
+            let offlineCopies = localBeforeSync.filter { checklist in
+                conflictedListIDs.contains(checklist.id) && activeRemoteIDs.contains(checklist.id)
+            }.map { checklist in
+                FieldChecklist(
+                    id: UUID().uuidString.lowercased(),
+                    title: "\(checklist.title) · offline copy",
+                    kind: checklist.kind,
+                    revision: 1,
+                    entries: checklist.entries.enumerated().map { index, entry in
+                        FieldChecklistEntry(
+                            id: UUID().uuidString.lowercased(),
+                            checklistID: "",
+                            referenceID: entry.referenceID,
+                            name: entry.name,
+                            scientificName: entry.scientificName,
+                            taxonID: entry.taxonID,
+                            position: index,
+                            revision: 1,
+                            deletedAt: nil
+                        )
+                    },
+                    deletedAt: nil
+                )
+            }
+            fieldChecklists = remote + offlineCopies.map { checklist in
+                FieldChecklist(
+                    id: checklist.id,
+                    title: checklist.title,
+                    kind: checklist.kind,
+                    revision: checklist.revision,
+                    entries: checklist.entries.map { entry in
+                        FieldChecklistEntry(
+                            id: entry.id,
+                            checklistID: checklist.id,
+                            referenceID: entry.referenceID,
+                            name: entry.name,
+                            scientificName: entry.scientificName,
+                            taxonID: entry.taxonID,
+                            position: entry.position,
+                            revision: entry.revision,
+                            deletedAt: nil
+                        )
+                    },
+                    deletedAt: nil
+                )
+            }
+            try await cache(fieldChecklists, database: database, namespace: Cache.fieldChecklists, key: "all", lifetime: 60 * 60 * 24 * 365 * 10)
+            fieldChecklistLastSyncedAt = Date()
+            try await cache(fieldChecklistLastSyncedAt!, database: database, namespace: Cache.fieldChecklists, key: "last-sync", lifetime: 60 * 60 * 24 * 365 * 10)
+            if !offlineCopies.isEmpty {
+                let moreOperations = checklistOperations(previous: remote, current: fieldChecklists)
+                pending.append(contentsOf: moreOperations)
+                try await cache(pending, database: database, namespace: Cache.fieldChecklists, key: "pending", lifetime: 60 * 60 * 24 * 365 * 10)
+                fieldGuideStatusMessage = "A competing checklist title was kept as an offline copy. Review it when convenient."
+            } else if !staleLocalData.isEmpty {
+                fieldGuideStatusMessage = "A checklist changed or was removed on another device. Your phone's version is preserved for review."
+            }
+        } catch is CancellationError {
+            return
+        } catch {
+            fieldChecklistPendingOperationCount = (await cachedValue(
+                [FieldChecklistOperation].self,
+                database: database,
+                namespace: Cache.fieldChecklists,
+                key: "pending"
+            ) ?? []).count
+            fieldGuideStatusMessage = "Checklist changes remain saved on this iPhone and will retry when connected."
+            if fieldChecklists.isEmpty {
+                if let cached = await cachedValue([FieldChecklist].self, database: database, namespace: Cache.fieldChecklists, key: "all") {
+                    fieldChecklists = cached
+                }
+            }
+        }
+    }
+
+    private func normalizeChecklistRevisions(
+        previous: [FieldChecklist],
+        requested: [FieldChecklist]
+    ) -> [FieldChecklist] {
+        let oldByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        return requested.map { checklist in
+            let old = oldByID[checklist.id]
+            let oldEntries = Dictionary(uniqueKeysWithValues: (old?.entries ?? []).map { ($0.id, $0) })
+            let entries = checklist.entries.enumerated().map { index, entry in
+                let existing = oldEntries[entry.id]
+                let changed = existing.map {
+                    $0.referenceID != entry.referenceID || $0.name != entry.name ||
+                        $0.scientificName != entry.scientificName || $0.taxonID != entry.taxonID
+                } ?? true
+                return FieldChecklistEntry(
+                    id: entry.id.isEmpty ? UUID().uuidString.lowercased() : entry.id,
+                    checklistID: checklist.id,
+                    referenceID: entry.referenceID,
+                    name: entry.name,
+                    scientificName: entry.scientificName,
+                    taxonID: entry.taxonID,
+                    position: index,
+                    revision: existing.map { changed ? $0.revision + 1 : $0.revision } ?? 1,
+                    deletedAt: nil
+                )
+            }
+            let changedTitle = old.map { $0.title != checklist.title } ?? false
+            return FieldChecklist(
+                id: checklist.id,
+                title: checklist.title,
+                kind: checklist.kind,
+                revision: old.map { changedTitle ? $0.revision + 1 : $0.revision } ?? max(1, checklist.revision),
+                entries: entries,
+                deletedAt: nil
+            )
+        }
+    }
+
+    private func checklistOperations(
+        previous: [FieldChecklist],
+        current: [FieldChecklist]
+    ) -> [FieldChecklistOperation] {
+        var operations: [FieldChecklistOperation] = []
+        let oldByID = Dictionary(uniqueKeysWithValues: previous.map { ($0.id, $0) })
+        let currentByID = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+        for checklist in current {
+            guard let old = oldByID[checklist.id] else {
+                operations.append(FieldChecklistOperation(
+                    operationID: UUID().uuidString.lowercased(), type: "create_list", targetID: nil,
+                    expectedRevision: nil, title: nil,
+                    list: FieldChecklistCreatePayload(id: checklist.id, title: checklist.title, kind: checklist.kind),
+                    entry: nil
+                ))
+                for entry in checklist.entries {
+                    operations.append(checklistEntryOperation("put_entry", checklist.id, entry, expectedRevision: 0))
+                }
+                continue
+            }
+            if old.title != checklist.title {
+                operations.append(FieldChecklistOperation(
+                    operationID: UUID().uuidString.lowercased(), type: "rename_list", targetID: checklist.id,
+                    expectedRevision: old.revision, title: checklist.title, list: nil, entry: nil
+                ))
+            }
+            let oldEntries = Dictionary(uniqueKeysWithValues: old.entries.map { ($0.id, $0) })
+            let currentEntries = Dictionary(uniqueKeysWithValues: checklist.entries.map { ($0.id, $0) })
+            for entry in old.entries where currentEntries[entry.id] == nil {
+                operations.append(checklistEntryOperation("delete_entry", checklist.id, entry, expectedRevision: entry.revision))
+            }
+            for entry in checklist.entries {
+                guard let oldEntry = oldEntries[entry.id] else {
+                    operations.append(checklistEntryOperation("put_entry", checklist.id, entry, expectedRevision: 0))
+                    continue
+                }
+                if oldEntry.referenceID != entry.referenceID || oldEntry.name != entry.name || oldEntry.taxonID != entry.taxonID {
+                    operations.append(checklistEntryOperation("put_entry", checklist.id, entry, expectedRevision: oldEntry.revision))
+                }
+            }
+        }
+        for checklist in previous where currentByID[checklist.id] == nil {
+            operations.append(FieldChecklistOperation(
+                operationID: UUID().uuidString.lowercased(), type: "delete_list", targetID: checklist.id,
+                expectedRevision: checklist.revision, title: nil, list: nil, entry: nil
+            ))
+        }
+        return operations
+    }
+
+    private func checklistEntryOperation(
+        _ type: String,
+        _ checklistID: String,
+        _ entry: FieldChecklistEntry,
+        expectedRevision: Int64
+    ) -> FieldChecklistOperation {
+        FieldChecklistOperation(
+            operationID: UUID().uuidString.lowercased(),
+            type: type,
+            targetID: nil,
+            expectedRevision: expectedRevision,
+            title: nil,
+            list: nil,
+            entry: FieldChecklistEntryPayload(
+                id: entry.id,
+                checklistID: checklistID,
+                referenceID: entry.referenceID,
+                name: entry.name,
+                scientificName: entry.scientificName,
+                taxonID: entry.taxonID,
+                position: entry.position
+            )
+        )
     }
 
     func searchDiscoveryAreas(_ query: String) async {
@@ -974,6 +1855,71 @@ final class JournalStore: ObservableObject {
         }
     }
 
+    func botanicalAtlas(
+        placeID: String,
+        year: Int?,
+        month: Int?,
+        taxonID: Int64? = nil,
+        phenophase: String? = nil,
+        ecologyStatus: String? = nil,
+        offset: Int = 0,
+        force: Bool = false
+    ) async throws -> LoadResult<BotanicalAtlasSnapshot> {
+        guard let context = await accountContext() else { throw APIClientError.sessionRequired }
+        let key = "\(placeID)|\(year.map(String.init) ?? "all")|\(month.map(String.init) ?? "all")|\(taxonID.map(String.init) ?? "all")|\(phenophase ?? "all")|\(ecologyStatus ?? "all")|\(offset)"
+        let cached: BotanicalAtlasSnapshot? = await cachedValue(
+            BotanicalAtlasSnapshot.self,
+            database: context.database,
+            namespace: Cache.botanicalAtlas,
+            key: key
+        )
+        if !force, let cached,
+           let resource = try? await context.database.cachedResource(namespace: Cache.botanicalAtlas, key: key),
+           resource.isFresh(at: Date()) {
+            return LoadResult(value: cached, fromCache: true)
+        }
+        do {
+            let value = try await api.botanicalAtlas(
+                placeID: placeID,
+                year: year,
+                month: month,
+                taxonID: taxonID,
+                phenophase: phenophase,
+                ecologyStatus: ecologyStatus,
+                offset: offset,
+                limit: 100
+            )
+            try await cache(value, database: context.database, namespace: Cache.botanicalAtlas, key: key, lifetime: 60 * 60)
+            return LoadResult(value: value, fromCache: false)
+        } catch {
+            if let cached { return LoadResult(value: cached, fromCache: true) }
+            throw error
+        }
+    }
+
+    func personalCoverage(hikeID: String, force: Bool = false) async throws -> LoadResult<PersonalCoverage> {
+        guard let context = await accountContext() else { throw APIClientError.sessionRequired }
+        let cached: PersonalCoverage? = await cachedValue(
+            PersonalCoverage.self,
+            database: context.database,
+            namespace: Cache.personalCoverage,
+            key: hikeID
+        )
+        if !force, let cached,
+           let resource = try? await context.database.cachedResource(namespace: Cache.personalCoverage, key: hikeID),
+           resource.isFresh(at: Date()) {
+            return LoadResult(value: cached, fromCache: true)
+        }
+        do {
+            let value = try await api.personalCoverage(hikeID: hikeID)
+            try await cache(value, database: context.database, namespace: Cache.personalCoverage, key: hikeID, lifetime: 60 * 60)
+            return LoadResult(value: value, fromCache: false)
+        } catch {
+            if let cached { return LoadResult(value: cached, fromCache: true) }
+            throw error
+        }
+    }
+
     func fieldBriefing(
         locationID: String,
         date: String,
@@ -1503,6 +2449,7 @@ final class JournalStore: ObservableObject {
             isPreparingAccount = true
             accountTask = Task { @MainActor [weak self] in
                 await self?.refreshHikes()
+                await self?.refreshFieldChecklists()
                 self?.isPreparingAccount = false
             }
         }
@@ -1528,6 +2475,15 @@ final class JournalStore: ObservableObject {
         routes = []
         locations = []
         quests = []
+        fieldChecklists = []
+        fieldChecklistPendingOperationCount = 0
+        fieldChecklistLastSyncedAt = nil
+        inatUpdateJob = nil
+        inatUpdatePendingDecisionCount = 0
+        isInatUpdateLoading = false
+        inatUpdateMessage = nil
+        yearbookSnapshot = nil
+        isYearbookLoading = false
         discoveryAreas = []
         nearbySpecies = nil
         reviewItems = []
@@ -1679,9 +2635,18 @@ final class JournalStore: ObservableObject {
         static let routes = "routes"
         static let locations = "locations"
         static let placeProfile = "place-profile-v2"
+        static let botanicalAtlas = "botanical-atlas-v1"
+        static let personalCoverage = "personal-coverage-v1"
         static let briefing = "field-briefing-v2"
         static let comparison = "hike-comparison"
         static let quests = "quests"
+        static let fieldChecklists = "field-checklists-v1"
+        static let fieldChecklistConflict = "field-checklist-conflicts-v1"
+        static let inatUpdates = "inat-updates-v1"
+        static let secondLook = "second-look-v1"
+        static let blindSpots = "field-guide-blind-spots-v1"
+        static let trailMedals = "trail-medal-history-v1"
+        static let yearbook = "yearbook-v1"
         static let review = "review"
         static let publishing = "publishing"
         static let reviewBatch = "review-batch"

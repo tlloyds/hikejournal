@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -44,9 +45,11 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,8 +82,12 @@ import com.hikejournal.app.data.ReviewPhotoGroup
 import com.hikejournal.app.data.buildReviewPhotoGroups
 import com.hikejournal.app.data.reviewConfidenceLabel
 import com.hikejournal.app.data.splitReviewPhotoGroups
+import com.hikejournal.app.data.SecondLookSnapshot
+import com.hikejournal.app.data.SecondLookCandidate
+import com.hikejournal.app.data.ResearchQuestion
 import com.hikejournal.app.ui.theme.Ink
 import com.hikejournal.app.ui.theme.InkMuted
+import com.hikejournal.app.ui.theme.Line
 import com.hikejournal.app.ui.theme.Moss
 import com.hikejournal.app.ui.theme.Paper
 import com.hikejournal.app.ui.theme.Parchment
@@ -109,10 +116,20 @@ fun SpeciesReviewScreen(
     pendingReviewDecisionCount: Int = 0,
     reviewDecisionAttentionCount: Int = 0,
     onRetryReviewDecisionSync: () -> Unit = {},
+    secondLookSnapshot: SecondLookSnapshot = SecondLookSnapshot(),
+    secondLookLoading: Boolean = false,
+    pendingSecondLookOperationCount: Int = 0,
+    onOpenSecondLook: () -> Unit = {},
+    onRefreshSecondLook: () -> Unit = {},
+    onSecondLookDecision: (SecondLookCandidate, String, String) -> Unit = { _, _, _ -> },
+    onResearchQuestionAction: (ResearchQuestion, String, String?) -> Unit = { _, _, _ -> },
+    onCreateResearchQuestion: (ReviewItem, String) -> Unit = { _, _ -> },
 ) {
     var index by remember { mutableIntStateOf(0) }
     var horizontalDragDistance by remember { mutableFloatStateOf(0f) }
     var batchMode by remember { mutableStateOf(false) }
+    var showingSecondLook by remember { mutableStateOf(false) }
+    var secondLookQuestion by remember { mutableStateOf("What detail would settle this identification?") }
     val queueSignature = remember(queue) { queue.joinToString(",") { it.id } }
     val waitingItems = queue.filter { it.candidates.isEmpty() }
     val unsyncedWaitingItems = waitingItems.filterNot { reviewPhotoIsSynced(it) }
@@ -134,7 +151,9 @@ fun SpeciesReviewScreen(
     val waitingCount = queue.count { it.candidates.isEmpty() }
 
     BackHandler {
-        when (reviewBackAction(batchMode, batchIdentifying, index)) {
+        if (showingSecondLook) {
+            showingSecondLook = false
+        } else when (reviewBackAction(batchMode, batchIdentifying, index)) {
             ReviewBackAction.Wait -> Unit
             ReviewBackAction.CloseBatch -> {
                 if (batchProgress?.state == "failed") onBatchFinished()
@@ -168,6 +187,10 @@ fun SpeciesReviewScreen(
                             enabled = decidingId == null,
                         ) { Text("Retry sync", color = Paper) }
                     }
+                    TextButton(onClick = {
+                        showingSecondLook = true
+                        onOpenSecondLook()
+                    }) { Text("Second Look", color = Paper) }
                     IconButton(onClick = onRefresh, enabled = !loading && decidingId == null) {
                         if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Paper, strokeWidth = 2.dp)
                         else Icon(Icons.Rounded.Refresh, "Refresh review queue", tint = Paper)
@@ -184,7 +207,21 @@ fun SpeciesReviewScreen(
             )
         }
 
-        when {
+        if (showingSecondLook) {
+            SecondLookQueueScreen(
+                snapshot = secondLookSnapshot,
+                loading = secondLookLoading,
+                pendingCount = pendingSecondLookOperationCount,
+                reviewItems = queue,
+                question = secondLookQuestion,
+                onQuestionChange = { secondLookQuestion = it },
+                onBack = { showingSecondLook = false },
+                onRefresh = onRefreshSecondLook,
+                onDecision = onSecondLookDecision,
+                onQuestionAction = onResearchQuestionAction,
+                onCreateQuestion = onCreateResearchQuestion,
+            )
+        } else when {
             batchMode -> SpeciesBatchIdentificationContent(
                 queue = waitingItems,
                 submitting = batchIdentifying,
@@ -863,4 +900,130 @@ private fun ReviewEmpty(
             modifier = Modifier.padding(top = if (inatConnected) 22.dp else 10.dp),
         ) { Text("Check again") }
     }
+}
+
+@Composable
+private fun SecondLookQueueScreen(
+    snapshot: SecondLookSnapshot,
+    loading: Boolean,
+    pendingCount: Int,
+    reviewItems: List<ReviewItem>,
+    question: String,
+    onQuestionChange: (String) -> Unit,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onDecision: (SecondLookCandidate, String, String) -> Unit,
+    onQuestionAction: (ResearchQuestion, String, String?) -> Unit,
+    onCreateQuestion: (ReviewItem, String) -> Unit,
+) {
+    LazyColumn(
+        Modifier.fillMaxSize().background(Parchment),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 36.dp),
+    ) {
+        item {
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back") }
+                Column(Modifier.weight(1f)) {
+                    Text("SECOND LOOK", style = MaterialTheme.typography.labelMedium, color = Moss)
+                    Text("Related photos", style = MaterialTheme.typography.headlineSmall, color = Ink)
+                }
+                IconButton(onClick = onRefresh, enabled = !loading) {
+                    if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Rounded.Refresh, "Refresh Second Look")
+                }
+            }
+        }
+        if (pendingCount > 0) {
+            item {
+                Text("$pendingCount decision${if (pendingCount == 1) "" else "s"} saved on this device. They will retry when connected.",
+                    style = MaterialTheme.typography.bodyMedium, color = InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+            }
+        }
+        item {
+            Text("A changed identification can surface photos that shared its former exact taxon. Each observation stays independent until you choose an action.",
+                style = MaterialTheme.typography.bodyMedium, color = InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+        }
+        if (snapshot.candidates.isEmpty()) {
+            item {
+                Text("No related photos are waiting.", style = MaterialTheme.typography.titleMedium, color = Ink, modifier = Modifier.padding(20.dp))
+            }
+        }
+        items(snapshot.candidates, key = { it.id }) { candidate ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("You changed ${candidate.formerName.ifBlank { "an identification" }}. This photo shared the same exact taxon.",
+                    style = MaterialTheme.typography.titleMedium, color = Ink)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SecondLookPhotoThumb(candidate.changed.photo?.url.orEmpty(), "Corrected reference photo", Modifier.weight(1f))
+                    SecondLookPhotoThumb(candidate.related.photo?.url.orEmpty(), "Related journal photo", Modifier.weight(1f))
+                }
+                Text("Current ID: ${candidate.related.commonName} · ${candidate.related.rank.ifBlank { "rank unknown" }}",
+                    style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(onClick = { onDecision(candidate, "keep", "") }) { Text("Keep") }
+                    TextButton(onClick = { onDecision(candidate, "revisit", question) }) { Text("Revisit") }
+                    TextButton(onClick = { onDecision(candidate, "leave_unresolved", question) }) { Text("Leave unresolved") }
+                    TextButton(onClick = { onDecision(candidate, "dismiss", "") }) { Text("Dismiss") }
+                }
+                OutlinedTextField(
+                    value = question,
+                    onValueChange = onQuestionChange,
+                    label = { Text("What detail would help?") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2,
+                )
+            }
+            HorizontalDivider(color = Line)
+        }
+        if (snapshot.questions.isNotEmpty()) {
+            item {
+                Text("OPEN QUESTIONS · ${snapshot.questions.size}", style = MaterialTheme.typography.labelMedium, color = Moss,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
+            }
+        }
+        items(snapshot.questions, key = { it.id }) { item ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(item.question, style = MaterialTheme.typography.titleMedium, color = Ink)
+                if (item.anchorPhoto != null) SecondLookPhotoThumb(item.anchorPhoto.url, "Question reference photo", Modifier.fillMaxWidth().height(170.dp))
+                if (item.evidence.isNotBlank()) Text(item.evidence, style = MaterialTheme.typography.bodySmall, color = InkMuted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (item.status == "snoozed") TextButton(onClick = { onQuestionAction(item, "reopen", null) }) { Text("Reopen") }
+                    else TextButton(onClick = { onQuestionAction(item, "snooze", null) }) { Text("Snooze") }
+                    val linkedPhoto = reviewItems.firstOrNull()?.photo
+                    if (linkedPhoto != null) TextButton(onClick = { onQuestionAction(item, "link_photo", linkedPhoto.id) }) { Text("Link review photo") }
+                    TextButton(onClick = { onQuestionAction(item, "resolve", null) }) { Text("Resolve") }
+                    TextButton(onClick = { onQuestionAction(item, "dismiss", null) }) { Text("Dismiss") }
+                }
+            }
+            HorizontalDivider(color = Line)
+        }
+        if (reviewItems.isNotEmpty()) {
+            item {
+                Text("UNRESOLVED FROM SPECIES REVIEW", style = MaterialTheme.typography.labelMedium, color = Moss,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp))
+            }
+            items(reviewItems.take(8), key = { "unresolved-${it.id}" }) { item ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SecondLookPhotoThumb(item.photo.url, "Review photo", Modifier.size(68.dp))
+                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                        Text(item.hikeTitle.ifBlank { "Everyday sightings" }, style = MaterialTheme.typography.titleSmall, color = Ink)
+                        Text(item.photo.caption.ifBlank { "No caption" }, style = MaterialTheme.typography.bodySmall, color = InkMuted, maxLines = 2)
+                    }
+                    TextButton(onClick = { onCreateQuestion(item, question) }) { Text("Ask") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SecondLookPhotoThumb(url: String, label: String, modifier: Modifier = Modifier) {
+    AsyncImage(
+        model = url,
+        contentDescription = label,
+        modifier = modifier.heightIn(min = 68.dp).clip(RoundedCornerShape(12.dp)).background(Line),
+        contentScale = ContentScale.Crop,
+    )
 }

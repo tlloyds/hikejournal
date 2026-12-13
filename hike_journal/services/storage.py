@@ -4,8 +4,11 @@ import time
 from threading import Lock
 from uuid import uuid4
 from pathlib import Path
+from typing import BinaryIO
+from urllib.parse import quote
 
 import boto3
+import httpx
 from botocore.config import Config
 from botocore.exceptions import ClientError
 from supabase import Client
@@ -293,3 +296,61 @@ class StorageService:
         if not self.client:
             raise RuntimeError("Supabase client is required for Supabase storage.")
         return self.client.storage.from_(self.supabase_bucket).download(storage_path)
+
+    def download_to_stream(
+        self,
+        storage_path: str,
+        output: BinaryIO,
+        *,
+        chunk_size: int = 1024 * 1024,
+    ) -> int:
+        """Stream a private stored object to a caller-owned binary stream."""
+        clean_path = storage_path.strip().lstrip("/")
+        if not clean_path:
+            raise ValueError("The stored media path is missing.")
+        total = 0
+        if self.backend == "r2":
+            if self._r2_client is None:
+                raise RuntimeError("R2 storage client is not configured.")
+            try:
+                response = self._r2_client.get_object(Bucket=self.r2_bucket, Key=clean_path)
+            except ClientError as exc:
+                if exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+                    raise FileNotFoundError(clean_path) from None
+                raise RuntimeError("The object store could not read a journal file.") from None
+            body = response["Body"]
+            try:
+                while chunk := body.read(chunk_size):
+                    output.write(chunk)
+                    total += len(chunk)
+            finally:
+                body.close()
+            return total
+
+        if not settings.supabase_url or not settings.supabase_key:
+            raise RuntimeError("Supabase storage is not configured.")
+        encoded_path = "/".join(quote(part, safe="") for part in clean_path.split("/"))
+        url = (
+            f"{settings.supabase_url.rstrip('/')}/storage/v1/object/"
+            f"{quote(self.supabase_bucket, safe='')}/{encoded_path}"
+        )
+        headers = {
+            "apikey": settings.supabase_key,
+            "Authorization": f"Bearer {settings.supabase_key}",
+        }
+        timeout = httpx.Timeout(120.0, connect=10.0)
+        try:
+            with httpx.stream("GET", url, headers=headers, timeout=timeout, follow_redirects=True) as response:
+                if response.status_code == 404:
+                    raise FileNotFoundError(clean_path)
+                if response.is_error:
+                    raise RuntimeError(
+                        f"Supabase storage download failed with HTTP {response.status_code}."
+                    )
+                for chunk in response.iter_bytes(chunk_size=chunk_size):
+                    if chunk:
+                        output.write(chunk)
+                        total += len(chunk)
+        except httpx.HTTPError:
+            raise RuntimeError("Supabase storage could not read a journal file.") from None
+        return total

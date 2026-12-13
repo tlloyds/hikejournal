@@ -1,0 +1,96 @@
+from datetime import date
+
+from hike_journal.domain.yearbook import build_yearbook
+
+
+def obs(photo_id, *, hike_id=None, observed_on=None, taxon=10, name="Fern", phases=None, status="confirmed"):
+    return {
+        "id": f"obs-{photo_id}",
+        "photo_id": photo_id,
+        "hike_id": hike_id,
+        "observed_on": observed_on,
+        "taxon_id": taxon,
+        "species_taxon_id": taxon,
+        "common_name": name,
+        "scientific_name": f"Species {taxon}",
+        "status": status,
+        "phenophases": phases or [],
+    }
+
+
+def test_month_boundaries_and_current_period_label():
+    result = build_yearbook(
+        period_type="month",
+        period_start=date(2026, 11, 12),
+        hikes=[
+            {"id": "nov", "hike_date": "2026-11-30", "distance_miles": 2},
+            {"id": "dec", "hike_date": "2026-12-01", "distance_miles": 8},
+        ],
+        observations=[obs("a", hike_id="nov", observed_on="2026-11-30"), obs("b", hike_id="dec", observed_on="2026-12-01")],
+        today=date(2026, 12, 13),
+    )
+    assert result["period"]["start"] == "2026-11-01"
+    assert result["period"]["end_exclusive"] == "2026-12-01"
+    assert result["summary"]["outing_count"] == 1
+    assert result["summary"]["miles"] == 2
+    assert result["period"]["is_complete"] is True
+
+
+def test_leap_february_includes_february_29():
+    result = build_yearbook(
+        period_type="month", period_start=date(2024, 2, 4),
+        hikes=[{"id": "leap", "hike_date": "2024-02-29", "distance_miles": 1}],
+        observations=[], today=date(2026, 1, 1),
+    )
+    assert result["period"]["end_exclusive"] == "2024-03-01"
+    assert result["summary"]["outing_count"] == 1
+
+
+def test_timestamp_uses_report_zone_while_date_only_values_remain_dates():
+    observations = [obs("utc", observed_on=None), obs("date", observed_on="2026-03-01", taxon=11)]
+    photos = {
+        "utc": {"taken_at": "2026-03-01T04:30:00Z"},
+        "date": {},
+    }
+    result = build_yearbook(
+        period_type="month", period_start=date(2026, 2, 1), hikes=[], observations=observations,
+        photos_by_id=photos, time_zone="America/New_York", today=date(2026, 12, 13),
+    )
+    assert result["summary"]["species_count"] == 1
+    assert result["photos"][0]["photo_id"] == "utc"
+    assert result["photos"][0]["date"] == "2026-02-28"
+
+
+def test_annual_distinct_count_is_not_monthly_sum_and_firsts_use_prior_history():
+    hikes = [
+        {"id": "past", "hike_date": "2025-02-01", "location_id": "p1", "location_name": "Bog"},
+        {"id": "jan", "hike_date": "2026-01-01", "location_id": "p1", "location_name": "Bog"},
+        {"id": "feb", "hike_date": "2026-02-01", "location_id": "p2", "location_name": "Pine Flat"},
+    ]
+    observations = [
+        obs("old", hike_id="past", observed_on="2025-02-01"),
+        obs("january", hike_id="jan", observed_on="2026-01-02"),
+        obs("february", hike_id="feb", observed_on="2026-02-02"),
+        obs("new", hike_id="feb", observed_on="2026-02-02", taxon=11, name="Orchid"),
+    ]
+    result = build_yearbook(
+        period_type="year", period_start=date(2026, 1, 2), hikes=hikes,
+        observations=observations, today=date(2026, 12, 13),
+    )
+    assert result["summary"]["species_count"] == 2
+    assert sum(month["species_count"] for month in result["monthly_sequence"]) == 3
+    assert {item["taxon_id"] for item in result["first_records"]} == {11}
+    assert {item["taxon_id"] for item in result["first_at_place"]} == {10, 11}
+    assert len(result["monthly_sequence"]) == 12
+
+
+def test_undated_everday_records_stay_out_of_mileage_and_date_claims():
+    result = build_yearbook(
+        period_type="month", period_start=date(2026, 6, 1), hikes=[],
+        observations=[obs("undated", hike_id=None, observed_on=None)],
+        photos_by_id={"undated": {}}, today=date(2026, 12, 13),
+    )
+    assert result["summary"]["miles"] == 0
+    assert result["summary"]["everyday_species_count"] == 0
+    assert result["summary"]["undated_confirmed_count"] == 1
+    assert not result["first_records"]

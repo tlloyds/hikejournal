@@ -179,6 +179,8 @@ create table if not exists public.identification_events (
     owner_email text,
     taxon_id bigint,
     species_taxon_id bigint,
+    rank text,
+    iconic_taxon_name text,
     scientific_name text,
     common_name text,
     source text not null check (source in ('user', 'inat_computer_vision', 'inat_lookup', 'inat_community', 'external_expert', 'imported_record', 'legacy_import', 'migration')),

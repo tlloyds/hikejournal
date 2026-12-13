@@ -23,6 +23,36 @@ struct TrailMedalsView: View {
                     LazyVStack(alignment: .leading, spacing: 0) {
                         medalHeader
 
+                        if let history = journal.trailMedalHistory?.medals
+                            .filter({ $0.firstUnlock != nil })
+                            .sorted(by: { ($0.firstUnlock?.earnedAt ?? "9999") < ($1.firstUnlock?.earnedAt ?? "9999") }),
+                           !history.isEmpty {
+                            VStack(alignment: .leading, spacing: 7) {
+                                Text("MEDAL HISTORY")
+                                    .font(HikeJournalTheme.label(12)).tracking(1.2).foregroundStyle(HikeJournalTheme.trailText)
+                                Text("First earned")
+                                    .font(HikeJournalTheme.display(29, relativeTo: .title2)).foregroundStyle(HikeJournalTheme.ink)
+                                ForEach(history) { record in
+                                    HStack(alignment: .top, spacing: 12) {
+                                        Image(systemName: "seal.fill").foregroundStyle(HikeJournalTheme.trail).padding(.top, 3)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(record.title).font(HikeJournalTheme.bodyMedium(15)).foregroundStyle(HikeJournalTheme.ink)
+                                            Text(medalFirstEarnedLabel(record.firstUnlock))
+                                                .font(HikeJournalTheme.body(13)).foregroundStyle(HikeJournalTheme.inkMuted)
+                                        }
+                                        Spacer(minLength: 0)
+                                        if !record.eligibleNow {
+                                            Text("PAST").font(HikeJournalTheme.label(10)).foregroundStyle(HikeJournalTheme.inkMuted)
+                                        }
+                                    }
+                                    .padding(.vertical, 7)
+                                    .overlay(alignment: .bottom) { Rectangle().fill(HikeJournalTheme.line).frame(height: 1) }
+                                }
+                            }
+                            .padding(.horizontal, 22)
+                            .padding(.top, 24)
+                        }
+
                         if isLoading {
                             Label("Refreshing trail progress…", systemImage: "arrow.triangle.2.circlepath")
                                 .font(HikeJournalTheme.body(15))
@@ -57,7 +87,10 @@ struct TrailMedalsView: View {
                 }
             }
             .sheet(item: $selectedBadge) { badge in
-                TrailMedalDetailView(badge: badge)
+                TrailMedalDetailView(
+                    badge: badge,
+                    firstUnlock: journal.trailMedalHistory?.medals.first(where: { $0.badgeID == badge.id })?.firstUnlock
+                )
                     .presentationDetents([.medium])
                     .presentationDragIndicator(.visible)
             }
@@ -203,6 +236,7 @@ struct TrailMedalsView: View {
         await journal.refreshHikes()
         await journal.refreshFieldGuide()
         await journal.loadQuests()
+        await journal.loadTrailMedalHistory()
     }
 }
 
@@ -312,6 +346,7 @@ private struct TrailMedalSeal: View {
 
 private struct TrailMedalDetailView: View {
     let badge: TrailBadge
+    let firstUnlock: TrailMedalUnlock?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var revealProgress = false
@@ -337,6 +372,12 @@ private struct TrailMedalDetailView: View {
                     .foregroundStyle(HikeJournalTheme.inkMuted)
                     .multilineTextAlignment(.center)
                     .padding(.top, 6)
+                if badge.earned || firstUnlock != nil {
+                    Text(medalFirstEarnedLabel(firstUnlock))
+                        .font(HikeJournalTheme.body(14))
+                        .foregroundStyle(HikeJournalTheme.trailText)
+                        .padding(.top, 10)
+                }
                 ProgressView(value: revealProgress ? Double(badge.progress) : 0)
                     .tint(badge.earned ? HikeJournalTheme.trail : HikeJournalTheme.moss)
                     .padding(.top, 24)
@@ -363,6 +404,15 @@ private struct TrailMedalDetailView: View {
             }
         }
     }
+}
+
+private func medalFirstEarnedLabel(_ unlock: TrailMedalUnlock?) -> String {
+    guard let unlock, let date = unlock.earnedAt?.prefix(10), !date.isEmpty else {
+        return "Earned earlier · date unknown"
+    }
+    return unlock.datePrecision == "estimated"
+        ? "Estimated from journal · \(date)"
+        : "First earned · \(date)"
 }
 
 private struct MedalPalette {

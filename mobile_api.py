@@ -19,6 +19,7 @@ from pathlib import Path
 from threading import Lock, Thread, local
 from typing import Any, Annotated, Callable, Literal
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from uuid import UUID, uuid4
 
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile, status
@@ -35,6 +36,11 @@ from hike_journal.domain.discovery import (
     normalize_radius,
     plain_text,
 )
+from hike_journal.domain.blind_spots import build_field_guide_blind_spots
+from hike_journal.domain.medals import TRAIL_BADGE_RULE_VERSION, infer_first_unlocks
+from hike_journal.domain.badges import calculate_trail_badges
+from hike_journal.domain.yearbook import build_yearbook
+from hike_journal.domain.botanical_atlas import build_botanical_atlas
 from hike_journal.domain.library import filter_hikes_for_user, record_visible_for_user, user_owns_record
 from hike_journal.domain.locations import (
     attach_location_tags_to_hikes,
@@ -51,6 +57,7 @@ from hike_journal.domain.longitudinal import (
     build_place_profile,
     build_seasonal_history,
 )
+from hike_journal.domain.route_overlap import build_personal_coverage, build_route_overlap
 from hike_journal.domain.routes import (
     delete_hike_and_assets,
     route_import_to_route_groups,
@@ -79,9 +86,11 @@ from hike_journal.services.inat import (
     InatConfigurationError,
     InatRequestError,
     InatRateLimitError,
+    build_observation_sync_candidate,
     build_oauth_authorize_url,
     exchange_oauth_code,
     fetch_api_token_for_oauth_access_token,
+    group_posted_observations_by_remote_id,
     parse_candidates,
     refresh_oauth_access_token,
     resolve_access_token_for_user,
@@ -475,6 +484,89 @@ class ObservationNaturalHistoryInput(BaseModel):
     phenophases: list[PhenophaseInput] = Field(default_factory=list, max_length=8)
 
 
+class FieldChecklistSyncInput(BaseModel):
+    operations: list[dict[str, Any]] = Field(default_factory=list, max_length=500)
+
+
+class InatUpdateDecisionInput(BaseModel):
+    job_id: str = Field(min_length=36, max_length=36)
+    observation_id: str = Field(min_length=36, max_length=36)
+    operation_id: str = Field(min_length=36, max_length=36)
+    decision: Literal["accept", "keep_mine", "review_later"]
+
+
+class ResearchQuestionInput(BaseModel):
+    operation_id: str | None = Field(default=None, min_length=36, max_length=36)
+    question_id: str | None = Field(default=None, min_length=36, max_length=36)
+    question: str = Field(min_length=1, max_length=1000)
+    observation_id: str | None = Field(default=None, min_length=36, max_length=36)
+    photo_id: str | None = Field(default=None, min_length=36, max_length=36)
+    hike_id: str | None = Field(default=None, min_length=36, max_length=36)
+    tentative_taxon_id: int | None = Field(default=None, ge=1)
+    tentative_name: str = Field(default="", max_length=240)
+    candidate_taxa: list[dict[str, Any]] = Field(default_factory=list, max_length=8)
+    evidence: str = Field(default="", max_length=4000)
+    private_lat: float | None = Field(default=None, ge=-90, le=90)
+    private_lng: float | None = Field(default=None, ge=-180, le=180)
+    revisit_on: date | None = None
+    withdraw_confirmation: bool = False
+
+
+class SecondLookDecisionInput(BaseModel):
+    operation_id: str = Field(min_length=36, max_length=36)
+    expected_revision: str | None = None
+    decision: Literal["keep", "change_id", "leave_unresolved", "revisit", "dismiss"]
+    taxon_id: int | None = Field(default=None, ge=1)
+    species_taxon_id: int | None = Field(default=None, ge=1)
+    rank: str | None = Field(default=None, max_length=80)
+    iconic_taxon_name: str | None = Field(default=None, max_length=120)
+    common_name: str | None = Field(default=None, max_length=240)
+    scientific_name: str | None = Field(default=None, max_length=240)
+    question: str | None = Field(default=None, max_length=1000)
+    candidate_taxa: list[dict[str, Any]] = Field(default_factory=list, max_length=8)
+    note: str = Field(default="", max_length=1000)
+
+
+class ResearchQuestionUpdateInput(BaseModel):
+    operation_id: str | None = Field(default=None, min_length=36, max_length=36)
+    action: Literal["snooze", "reopen", "resolve", "dismiss", "link_photo"]
+    photo_id: str | None = Field(default=None, min_length=36, max_length=36)
+    snoozed_until: date | None = None
+    resolution_note: str = Field(default="", max_length=1000)
+    confirm_identification: bool = False
+    taxon_id: int | None = Field(default=None, ge=1)
+    species_taxon_id: int | None = Field(default=None, ge=1)
+    rank: str | None = Field(default=None, max_length=80)
+    iconic_taxon_name: str | None = Field(default=None, max_length=120)
+    common_name: str | None = Field(default=None, max_length=240)
+    scientific_name: str | None = Field(default=None, max_length=240)
+
+
+class PhotoViewReviewInput(BaseModel):
+    checked: bool
+    view_tags: list[Literal["whole_plant", "leaf", "flower", "fruit", "bark", "habitat", "detail"]] = Field(default_factory=list, max_length=7)
+    note: str = Field(default="", max_length=500)
+
+
+class BlindSpotActionInput(BaseModel):
+    action: Literal["snoozed", "dismissed", "not_applicable"]
+    snoozed_until: date | None = None
+
+
+class TrailMedalReconcileInput(BaseModel):
+    dry_run: bool = True
+
+
+class YearbookPreferencesInput(BaseModel):
+    time_zone: str = Field(min_length=1, max_length=80)
+
+
+class YearbookEditInput(BaseModel):
+    cover_photo_id: str | None = Field(default=None, min_length=36, max_length=36)
+    hidden_photo_ids: list[str] = Field(default_factory=list, max_length=200)
+    note: str = Field(default="", max_length=500)
+
+
 class Services:
     def __init__(self) -> None:
         if not settings.supabase_configured:
@@ -500,6 +592,8 @@ _species_data_cache: dict[
     ],
 ] | None = None
 _visible_hikes_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_route_overlap_cache: dict[tuple[str, str, str, str, str, str, str], tuple[float, dict[str, Any]]] = {}
+_route_overlap_cache_lock = Lock()
 VISIBLE_HIKES_CACHE_TTL_SECONDS = 20.0
 _species_batch_jobs: dict[str, dict[str, Any]] = {}
 _species_batch_jobs_lock = Lock()
@@ -535,6 +629,41 @@ def _species_data_cache_key(context: dict[str, Any]) -> str:
     else:
         stable_owner = f"mode:{mode}"
     return hashlib.sha256(stable_owner.encode("utf-8")).hexdigest()
+
+
+def _cached_route_overlap(
+    route_a_id: str,
+    route_a: dict[str, Any],
+    route_b_id: str,
+    route_b: dict[str, Any],
+) -> dict[str, Any]:
+    groups_a = route_import_to_route_groups(route_a)
+    groups_b = route_import_to_route_groups(route_b)
+    serialized_a = json.dumps(groups_a, sort_keys=True, separators=(",", ":"))
+    serialized_b = json.dumps(groups_b, sort_keys=True, separators=(",", ":"))
+    key = (
+        _species_data_cache_key(_user_context()),
+        route_a_id,
+        str(route_a.get("updated_at") or ""),
+        hashlib.sha256(serialized_a.encode("utf-8")).hexdigest(),
+        route_b_id,
+        str(route_b.get("updated_at") or ""),
+        hashlib.sha256(serialized_b.encode("utf-8")).hexdigest() + ":route-overlap-v1",
+    )
+    now = time.monotonic()
+    with _route_overlap_cache_lock:
+        cached = _route_overlap_cache.get(key)
+        if cached and now - cached[0] < 3600:
+            return deepcopy(cached[1])
+        if cached:
+            _route_overlap_cache.pop(key, None)
+    result = build_route_overlap(groups_a, groups_b)
+    with _route_overlap_cache_lock:
+        _route_overlap_cache[key] = (now, deepcopy(result))
+        if len(_route_overlap_cache) > 128:
+            oldest = min(_route_overlap_cache, key=lambda item: _route_overlap_cache[item][0])
+            _route_overlap_cache.pop(oldest, None)
+    return result
 
 
 @asynccontextmanager
@@ -1853,6 +1982,9 @@ def _decorate_observation_history(
             {
                 "id": str(event.get("id") or ""),
                 "taxon_id": event.get("species_taxon_id") or event.get("taxon_id"),
+                "species_taxon_id": event.get("species_taxon_id"),
+                "rank": str(event.get("rank") or ""),
+                "iconic_taxon_name": str(event.get("iconic_taxon_name") or ""),
                 "scientific_name": str(event.get("scientific_name") or ""),
                 "common_name": str(event.get("common_name") or ""),
                 "source": str(event.get("source") or "legacy_import"),
@@ -3901,6 +4033,452 @@ def get_place_profile(location_id: str) -> dict[str, Any]:
     return build_place_profile(location, hikes, observations)
 
 
+def _inat_job_for_owner(svc: Services, owner_id: str, job_id: str) -> dict[str, Any] | None:
+    rows = svc.repository._select_all_rows(
+        lambda: svc.client.table("inat_update_jobs")
+        .select("*")
+        .eq("owner_user_id", owner_id)
+        .eq("id", job_id),
+        decorate=False,
+    )
+    return rows[0] if rows else None
+
+
+def _inat_job_payload(job: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(job.get("id") or ""),
+        "status": str(job.get("status") or "running"),
+        "checked_count": int(job.get("checked_count") or 0),
+        "total_count": int(job.get("total_count") or 0),
+        "last_successful_check_at": job.get("last_successful_check_at"),
+        "error": job.get("error"),
+        "results": job.get("results") if isinstance(job.get("results"), list) else [],
+        "updated_at": job.get("updated_at"),
+    }
+
+
+def _advance_inat_update_job(svc: Services, owner_id: str, job: dict[str, Any]) -> dict[str, Any]:
+    if str(job.get("status") or "") not in {"running", "paused"}:
+        return job
+    refs = job.get("observation_refs") if isinstance(job.get("observation_refs"), list) else []
+    cursor = max(0, int(job.get("next_cursor") or 0))
+    batch = refs[cursor : cursor + 30]
+    if not batch:
+        update = {
+            "status": "complete",
+            "error": None,
+            "last_successful_check_at": datetime.now(UTC).isoformat(),
+        }
+        rows = svc.client.table("inat_update_jobs").update(update).eq("id", job["id"]).eq("owner_user_id", owner_id).execute().data or []
+        return rows[0] if rows else {**job, **update}
+
+    try:
+        if not _mobile_inat_account_connected():
+            raise InatAuthError("Reconnect your iNaturalist account to continue this check.")
+        inat_client = _mobile_inat_client()
+        inat_client.validate_credentials()
+        remote_rows = inat_client.fetch_observations([str(item["inat_observation_id"]) for item in batch])
+        remote_by_id = {
+            str(remote.get("id")): remote
+            for remote in remote_rows
+            if remote.get("id") is not None
+        }
+        decision_rows = svc.repository._select_all_rows(
+            lambda: svc.client.table("inat_sync_decisions")
+            .select("observation_id,inat_observation_id,local_taxon_id,remote_taxon_id,decision")
+            .eq("owner_user_id", owner_id)
+            .in_("decision", ["keep_mine", "review_later"]),
+            decorate=False,
+        )
+        suppressed = {
+            (
+                str(item.get("observation_id") or ""),
+                str(item.get("inat_observation_id") or ""),
+                str(item.get("local_taxon_id") or ""),
+                str(item.get("remote_taxon_id") or ""),
+            )
+            for item in decision_rows
+            if item.get("decision") == "keep_mine"
+        }
+        reviewed_later = {
+            (
+                str(item.get("observation_id") or ""),
+                str(item.get("inat_observation_id") or ""),
+                str(item.get("local_taxon_id") or ""),
+                str(item.get("remote_taxon_id") or ""),
+            )
+            for item in decision_rows
+            if item.get("decision") == "review_later"
+        }
+        results = list(job.get("results") or [])
+        for ref in batch:
+            remote = remote_by_id.get(str(ref.get("inat_observation_id") or ""))
+            local_rows = ref.get("local_records") if isinstance(ref.get("local_records"), list) else []
+            for local in local_rows:
+                if remote is None:
+                    results.append({
+                        "observation_id": str(local.get("id") or ""),
+                        "inat_observation_id": int(ref["inat_observation_id"]),
+                        "state": "unavailable",
+                        "local": local,
+                        "inat": None,
+                        "grouped_local_records": local_rows,
+                    })
+                    continue
+                candidate = build_observation_sync_candidate(local, remote)
+                if candidate is None:
+                    continue
+                remote_snapshot = candidate.get("inat")
+                if isinstance(remote_snapshot, dict):
+                    remote_snapshot.pop("raw_observation", None)
+                remote_snapshot = candidate.get("inat")
+                if isinstance(remote_snapshot, dict):
+                    remote_snapshot.pop("raw_observation", None)
+                key = (
+                    str(candidate.get("observation_id") or ""),
+                    str(candidate.get("inat_observation_id") or ""),
+                    str((candidate.get("local") or {}).get("taxon_id") or ""),
+                    str((candidate.get("inat") or {}).get("taxon_id") or ""),
+                )
+                if key in suppressed:
+                    continue
+                candidate.update({
+                    "state": "review_later" if key in reviewed_later else "open",
+                    "photo_id": str(local.get("photo_id") or ""),
+                    "photo_url": str(local.get("photo_url") or ""),
+                    "outing_title": str(local.get("outing_title") or "Everyday sightings"),
+                    "outing_date": str(local.get("outing_date") or ""),
+                    "grouped_local_records": local_rows,
+                })
+                candidate["local"]["updated_at"] = local.get("updated_at")
+                results.append(candidate)
+
+        next_cursor = cursor + len(batch)
+        complete = next_cursor >= len(refs)
+        update = {
+            "results": results,
+            "next_cursor": next_cursor,
+            "checked_count": next_cursor,
+            "status": "complete" if complete else "running",
+            "error": None,
+            "last_successful_check_at": datetime.now(UTC).isoformat() if complete else job.get("last_successful_check_at"),
+        }
+    except InatAuthError as exc:
+        update = {"status": "reconnect_required", "error": str(exc)}
+    except InatRateLimitError as exc:
+        update = {"status": "paused", "error": str(exc)}
+    except (InatConfigurationError, InatRequestError) as exc:
+        update = {"status": "paused", "error": str(exc)}
+    except Exception as exc:
+        logger.warning("Could not advance an iNaturalist update check.", exc_info=True)
+        update = {"status": "paused", "error": "The check was interrupted. Continue to retry this page."}
+
+    rows = svc.client.table("inat_update_jobs").update(update).eq("id", job["id"]).eq("owner_user_id", owner_id).execute().data or []
+    return rows[0] if rows else {**job, **update}
+
+
+def _visible_inat_update_refs(svc: Services) -> list[dict[str, Any]]:
+    hikes = _visible_hikes(svc.repository)
+    hike_ids = [str(item.get("id") or "") for item in hikes if item.get("id")]
+    context = _user_context()
+    list_posted = getattr(svc.repository, "list_inat_sync_observations", None)
+    if not callable(list_posted):
+        raise HTTPException(status_code=503, detail="iNaturalist update checks require the latest companion migration.")
+    posted = list_posted(hike_ids=hike_ids) if hike_ids else []
+    posted.extend(list_posted(unlinked_only=True))
+    visible_ids = set(hike_ids)
+    posted = [
+        row for row in posted
+        if row.get("inat_observation_id") and record_visible_for_user(row, visible_ids, context)
+    ]
+    photos: list[dict[str, Any]] = []
+    if hike_ids:
+        photos.extend(svc.repository.list_photos_for_hike_ids(hike_ids))
+    photos.extend(_visible_standalone_photos(svc))
+    photos_by_id = {str(row.get("id") or ""): row for row in photos if row.get("id")}
+    hikes_by_id = {str(row.get("id") or ""): row for row in hikes if row.get("id")}
+    grouped = group_posted_observations_by_remote_id(posted)
+    refs = []
+    for remote_id, rows in grouped.items():
+        local_records = []
+        for row in rows:
+            photo = photos_by_id.get(str(row.get("photo_id") or ""), {})
+            hike = hikes_by_id.get(str(row.get("hike_id") or ""), {})
+            local_records.append({
+                "id": str(row.get("id") or ""),
+                "photo_id": str(row.get("photo_id") or ""),
+                "photo_url": str(photo.get("public_url") or ""),
+                "outing_title": str(hike.get("title") or "Everyday sightings"),
+                "outing_date": str(hike.get("hike_date") or photo.get("taken_at") or "")[:10],
+                "taxon_id": row.get("taxon_id"),
+                "common_name": row.get("common_name"),
+                "scientific_name": row.get("scientific_name"),
+                "rank": row.get("rank"),
+                "inat_observation_id": int(row["inat_observation_id"]),
+                "inat_observation_url": row.get("inat_observation_url"),
+                "updated_at": row.get("updated_at"),
+            })
+        refs.append({"inat_observation_id": int(remote_id), "local_records": local_records})
+    return refs
+
+
+@app.post("/v1/inat/updates/check", dependencies=[Depends(require_mobile_key)])
+def start_inat_update_check() -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    refs = _visible_inat_update_refs(svc)
+    try:
+        created = svc.client.table("inat_update_jobs").insert({
+            "owner_user_id": owner_id,
+            "status": "running",
+            "observation_refs": refs,
+            "results": [],
+            "next_cursor": 0,
+            "checked_count": 0,
+            "total_count": len(refs),
+        }).execute().data or []
+    except Exception as exc:
+        logger.warning("Could not create a durable iNaturalist update check.", exc_info=True)
+        raise HTTPException(status_code=503, detail="Update checks are unavailable until the iNaturalist review migration is applied.") from exc
+    if not created:
+        raise HTTPException(status_code=503, detail="The update check could not be saved. Retry when connected.")
+    job = created[0]
+    if not refs:
+        job = _advance_inat_update_job(svc, owner_id, job)
+    else:
+        job = _advance_inat_update_job(svc, owner_id, job)
+    return _inat_job_payload(job)
+
+
+@app.get("/v1/inat/updates/{job_id}", dependencies=[Depends(require_mobile_key)])
+def get_inat_update_check(job_id: str) -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        job = _inat_job_for_owner(svc, owner_id, str(UUID(job_id)))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Update check state is unavailable.") from exc
+    if job is None:
+        raise HTTPException(status_code=404, detail="Update check not found.")
+    return _inat_job_payload(job)
+
+
+@app.post("/v1/inat/updates/{job_id}/continue", dependencies=[Depends(require_mobile_key)])
+def continue_inat_update_check(job_id: str) -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        job = _inat_job_for_owner(svc, owner_id, str(UUID(job_id)))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Update check state is unavailable.") from exc
+    if job is None:
+        raise HTTPException(status_code=404, detail="Update check not found.")
+    if job.get("status") == "reconnect_required":
+        svc.client.table("inat_update_jobs").update({"status": "running", "error": None}).eq("id", job["id"]).eq("owner_user_id", owner_id).execute()
+        job["status"] = "running"
+    return _inat_job_payload(_advance_inat_update_job(svc, owner_id, job))
+
+
+@app.post("/v1/inat/updates/decision", dependencies=[Depends(require_mobile_key)])
+def decide_inat_update(payload: InatUpdateDecisionInput) -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        job_id = str(UUID(payload.job_id))
+        observation_id = str(UUID(payload.observation_id))
+        operation_id = str(UUID(payload.operation_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Update, observation and operation IDs must be UUIDs.") from exc
+    job = _inat_job_for_owner(svc, owner_id, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Update check not found.")
+    prior_decisions = svc.repository._select_all_rows(
+        lambda: svc.client.table("inat_sync_decisions")
+        .select("decision,result")
+        .eq("owner_user_id", owner_id)
+        .eq("operation_id", operation_id),
+        decorate=False,
+    )
+    if prior_decisions:
+        prior = prior_decisions[0]
+        return prior.get("result") or {"decision": prior.get("decision"), "observation_id": observation_id}
+    candidate = next(
+        (item for item in job.get("results", []) if str(item.get("observation_id") or "") == observation_id),
+        None,
+    )
+    if candidate is None or candidate.get("state") == "unavailable":
+        raise HTTPException(status_code=409, detail="This iNaturalist comparison is no longer available. Refresh the check.")
+
+    if payload.decision == "accept":
+        if not _mobile_inat_account_connected():
+            raise HTTPException(status_code=409, detail="Reconnect iNaturalist before accepting an identification update.")
+        inat_client = _mobile_inat_client()
+        try:
+            remote = inat_client.fetch_observation(candidate["inat_observation_id"])
+        except InatAuthError as exc:
+            raise HTTPException(status_code=401, detail=str(exc)) from exc
+        except InatRequestError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        refreshed = build_observation_sync_candidate(candidate.get("local") or {}, remote)
+        if refreshed is None or str((refreshed.get("inat") or {}).get("taxon_id")) != str((candidate.get("inat") or {}).get("taxon_id")):
+            raise HTTPException(status_code=409, detail="The iNaturalist identification changed. Refresh the comparison before accepting.")
+        try:
+            result = svc.client.rpc("apply_inat_observation_sync", {
+                "p_user_id": owner_id,
+                "p_observation_id": observation_id,
+                "p_expected_updated_at": (candidate.get("local") or {}).get("updated_at"),
+                "p_expected_taxon_id": (candidate.get("local") or {}).get("taxon_id"),
+                "p_expected_inat_observation_id": candidate.get("inat_observation_id"),
+                "p_snapshot": refreshed["inat"],
+                "p_operation_id": operation_id,
+            }).execute().data
+        except Exception as exc:
+            logger.warning("Could not apply an accepted iNaturalist update.", exc_info=True)
+            raise HTTPException(status_code=409, detail="The journal record changed or could not be updated. Refresh the comparison before retrying.") from exc
+        _invalidate_species_data_cache()
+    else:
+        result = {"observation_id": observation_id}
+    remaining = [item for item in job.get("results", []) if str(item.get("observation_id") or "") != observation_id]
+    if payload.decision == "review_later":
+        remaining = [
+            {**item, "state": "review_later"} if str(item.get("observation_id") or "") == observation_id else item
+            for item in job.get("results", [])
+        ]
+    response_payload = {"decision": payload.decision, "result": result}
+    if payload.decision != "accept":
+        try:
+            svc.client.rpc("record_inat_sync_decision", {
+                "p_user_id": owner_id,
+                "p_operation_id": operation_id,
+                "p_observation_id": observation_id,
+                "p_inat_observation_id": candidate.get("inat_observation_id"),
+                "p_local_taxon_id": (candidate.get("local") or {}).get("taxon_id"),
+                "p_remote_taxon_id": (candidate.get("inat") or {}).get("taxon_id"),
+                "p_decision": payload.decision,
+                "p_result": response_payload,
+            }).execute()
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Your decision could not be saved. Retry when connected.") from exc
+    svc.client.table("inat_update_jobs").update({"results": remaining}).eq("id", job_id).eq("owner_user_id", owner_id).execute()
+    return response_payload
+
+
+@app.get("/v1/field-checklists", dependencies=[Depends(require_mobile_key)])
+def list_field_checklists(
+    updated_after: datetime | None = None,
+) -> dict[str, Any]:
+    """Return an owner snapshot or changed checklists since a server cursor."""
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    snapshot_time = datetime.now(UTC)
+    try:
+        if updated_after is None:
+            lists = svc.repository._select_all_rows(
+                lambda: svc.client.table("field_checklists")
+                .select("*")
+                .eq("owner_user_id", owner_id)
+                .order("created_at")
+                .order("id"),
+                decorate=False,
+            )
+        else:
+            owned_ids = [
+                str(row.get("id") or "")
+                for row in svc.repository._select_all_rows(
+                    lambda: svc.client.table("field_checklists")
+                    .select("id")
+                    .eq("owner_user_id", owner_id),
+                    decorate=False,
+                )
+                if row.get("id")
+            ]
+            changed_lists = svc.repository._select_all_rows(
+                lambda: svc.client.table("field_checklists")
+                .select("id")
+                .eq("owner_user_id", owner_id)
+                .gte("updated_at", updated_after.isoformat()),
+                decorate=False,
+            )
+            changed_entries = svc.repository._select_all_rows(
+                lambda: svc.client.table("field_checklist_entries")
+                .select("checklist_id")
+                .in_("checklist_id", owned_ids)
+                .gte("updated_at", updated_after.isoformat()),
+                decorate=False,
+            ) if owned_ids else []
+            changed_ids = list(dict.fromkeys(
+                [str(row.get("id") or "") for row in changed_lists]
+                + [str(row.get("checklist_id") or "") for row in changed_entries]
+            ))
+            lists = svc.repository._select_all_rows(
+                lambda: svc.client.table("field_checklists")
+                .select("*")
+                .eq("owner_user_id", owner_id)
+                .in_("id", changed_ids)
+                .order("created_at")
+                .order("id"),
+                decorate=False,
+            ) if changed_ids else []
+        list_ids = [str(row["id"]) for row in lists if row.get("id")]
+        entries = svc.repository._select_all_rows(
+            lambda: svc.client.table("field_checklist_entries")
+            .select("*")
+            .in_("checklist_id", list_ids)
+            .order("position")
+            .order("id"),
+            decorate=False,
+        ) if list_ids else []
+    except Exception as exc:
+        logger.warning("Could not read field checklists for the authenticated account.", exc_info=True)
+        raise HTTPException(status_code=503, detail="Checklist sync is unavailable. Retry after the checklist migration is applied.") from exc
+    entries_by_list: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for entry in entries:
+        entries_by_list[str(entry.get("checklist_id") or "")].append(entry)
+    return {
+        "checklists": [
+            {**row, "entries": entries_by_list.get(str(row.get("id") or ""), [])}
+            for row in lists
+        ],
+        "full_snapshot": updated_after is None,
+        "server_time": snapshot_time.isoformat(),
+    }
+
+
+@app.post("/v1/field-checklists/sync", dependencies=[Depends(require_mobile_key)])
+def sync_field_checklists(payload: FieldChecklistSyncInput) -> dict[str, Any]:
+    """Apply a bounded, idempotent operation batch for the signed-in owner."""
+    if not payload.operations:
+        return {"results": [], "checklists": list_field_checklists()}
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    operation_ids: set[str] = set()
+    for operation in payload.operations:
+        raw_id = str(operation.get("operation_id") or "").strip()
+        try:
+            normalized_id = str(UUID(raw_id))
+        except (ValueError, AttributeError):
+            raise HTTPException(status_code=422, detail="Every checklist operation needs a UUID operation_id.") from None
+        if normalized_id in operation_ids:
+            raise HTTPException(status_code=422, detail="A checklist operation batch cannot repeat operation IDs.")
+        operation_ids.add(normalized_id)
+        operation["operation_id"] = normalized_id
+        operation_type = str(operation.get("type") or "")
+        if operation_type not in {"create_list", "rename_list", "delete_list", "put_entry", "delete_entry"}:
+            raise HTTPException(status_code=422, detail="Unsupported checklist operation.")
+    try:
+        response = svc.client.rpc(
+            "apply_field_checklist_operations",
+            {"p_user_id": owner_id, "p_operations": payload.operations},
+        ).execute()
+    except Exception as exc:
+        logger.warning("Could not apply field checklist operations for the authenticated account.", exc_info=True)
+        raise HTTPException(status_code=503, detail="Checklist changes could not be saved. They remain on this device for retry.") from exc
+    results = response.data or []
+    if isinstance(results, dict):
+        results = [results]
+    return {"results": results, "checklists": list_field_checklists()}
+
+
 @app.get(
     "/v1/places/{location_id}/conditions",
     dependencies=[Depends(require_mobile_key)],
@@ -3995,12 +4573,97 @@ def get_field_briefing(
             enriched_by_key.get(str(item.get("key") or ""), item)
             for item in section.get("items") or []
         ]
+    try:
+        briefing["research_questions"] = _briefing_research_questions(
+            svc,
+            owner_id=current_entitlement_user_id(svc),
+            location_id=location_id,
+            place_hike_ids=place_hike_ids,
+            area=nearby.get("area") or area,
+            target_date=target_date,
+            radius_km=normalized_radius,
+        )
+    except Exception:
+        # The wildlife briefing remains usable during a staggered database
+        # migration; question tasks appear as soon as HJ-07 is installed.
+        briefing["research_questions"] = []
     return {
         **briefing,
         "area": nearby.get("area") or area,
         "period": nearby.get("period") or {},
         "source": nearby.get("source") or {},
     }
+
+
+def _briefing_research_questions(
+    svc: Services,
+    *,
+    owner_id: str,
+    location_id: str,
+    place_hike_ids: set[str],
+    area: dict[str, Any],
+    target_date: date,
+    radius_km: int,
+) -> list[dict[str, Any]]:
+    questions = svc.client.table("journal_research_questions").select(
+        "id,question,status,tentative_name,evidence,revisit_on,snoozed_until,hike_id,anchor_photo_id,private_lat,private_lng,updated_at"
+    ).eq("owner_user_id", owner_id).in_("status", ["open", "snoozed"]).order(
+        "updated_at", desc=True
+    ).limit(100).execute().data or []
+    visible = [
+        row for row in questions
+        if str(row.get("status") or "") == "open"
+        or not row.get("snoozed_until")
+        or str(row.get("snoozed_until"))[:10] <= target_date.isoformat()
+    ]
+    if not visible:
+        return []
+    photo_ids = [str(row.get("anchor_photo_id") or "") for row in visible if row.get("anchor_photo_id")]
+    photos = _second_look_photo_rows(svc, owner_id, photo_ids)
+    decorate = getattr(svc.repository, "decorate_media_row", None)
+    center_lat = area.get("lat", area.get("latitude"))
+    center_lng = area.get("lng", area.get("longitude"))
+    result = []
+    for row in visible:
+        photo = photos.get(str(row.get("anchor_photo_id") or ""))
+        linked_hike = str(row.get("hike_id") or (photo or {}).get("hike_id") or "")
+        relevant = linked_hike in place_hike_ids if linked_hike else False
+        if not relevant and row.get("private_lat") is not None and row.get("private_lng") is not None:
+            try:
+                lat1, lng1 = map(math.radians, (float(center_lat), float(center_lng)))
+                lat2, lng2 = map(math.radians, (float(row["private_lat"]), float(row["private_lng"])))
+                dlat, dlng = lat2 - lat1, lng2 - lng1
+                arc = 2 * math.asin(min(1.0, math.sqrt(
+                    math.sin(dlat / 2) ** 2
+                    + math.cos(lat1) * math.cos(lat2) * math.sin(dlng / 2) ** 2
+                )))
+                relevant = 6_371_000 * arc <= radius_km * 1_000
+            except (TypeError, ValueError):
+                relevant = False
+        if not relevant:
+            continue
+        media = decorate(photo) if photo and callable(decorate) else (photo or {})
+        anchor_photo = None
+        if photo:
+            anchor_photo = {
+                "id": str(photo.get("id") or ""),
+                "hike_id": str(photo.get("hike_id") or "") or None,
+                "taken_at": photo.get("taken_at"),
+                "caption": str(photo.get("caption") or ""),
+                "url": str(media.get("public_url") or photo.get("public_url") or ""),
+                "thumbnail_url": str(media.get("thumbnail_url") or photo.get("thumbnail_url") or ""),
+            }
+        result.append({
+            "id": str(row.get("id") or ""),
+            "question": str(row.get("question") or ""),
+            "status": str(row.get("status") or "open"),
+            "tentative_name": str(row.get("tentative_name") or ""),
+            "evidence": str(row.get("evidence") or ""),
+            "revisit_on": row.get("revisit_on"),
+            "anchor_photo": anchor_photo,
+        })
+    result.sort(key=lambda item: (item.get("revisit_on") or "9999-12-31", item["id"]))
+    return result[:5]
 
 
 def _active_quest_focus_taxon_ids(quests: list[dict[str, Any]]) -> set[int]:
@@ -5924,21 +6587,228 @@ def compare_hikes(
     hike_a = _get_visible_hike(svc.repository, hike_id)
     hike_b = _get_visible_hike(svc.repository, other_hike_id)
     observations = _dated_visible_observations(svc)
-    route_by_hike = {
-        str(item.get("hike_id") or ""): item
-        for item in svc.repository.list_hike_route_imports()
-        if str(item.get("hike_id") or "") in {hike_id, other_hike_id}
-    }
+    route_a = svc.repository.get_mobile_hike_route_import(hike_id) or {}
+    route_b = svc.repository.get_mobile_hike_route_import(other_hike_id) or {}
+    photos_by_hike: dict[str, list[dict[str, Any]]] = {}
     for hike in (hike_a, hike_b):
-        route = route_by_hike.get(str(hike.get("id") or ""), {})
+        route = route_a if str(hike.get("id") or "") == hike_id else route_b
         hike["duration_seconds"] = route.get("duration_seconds")
-        hike["photo_count"] = len(svc.repository.list_photos(str(hike.get("id") or "")))
+        photos = svc.repository.list_photos(str(hike.get("id") or ""))
+        photos_by_hike[str(hike.get("id") or "")] = photos
+        hike["photo_count"] = len(photos)
     comparison = build_hike_comparison(hike_a, hike_b, observations)
     comparison["weather"] = {
         "hike_a": _weather_payload(svc.repository, hike_id),
         "hike_b": _weather_payload(svc.repository, other_hike_id),
     }
+    overlap = _cached_route_overlap(hike_id, route_a, other_hike_id, route_b)
+    observation_names: dict[str, list[str]] = defaultdict(list)
+    for observation in observations:
+        photo_id = str(observation.get("photo_id") or "")
+        name = str(observation.get("common_name") or observation.get("scientific_name") or "").strip()
+        if photo_id and name and name not in observation_names[photo_id]:
+            observation_names[photo_id].append(name)
+    photo_rows = {
+        str(photo.get("id") or ""): photo
+        for photo in (*photos_by_hike.get(hike_id, []), *photos_by_hike.get(other_hike_id, []))
+        if photo.get("id")
+    }
+    _attach_route_section_photos(overlap, photo_rows, observation_names)
+    comparison["route_overlap"] = overlap
     return comparison
+
+
+def _point_to_route_distance_meters(latitude: float, longitude: float, coordinates: list[dict[str, Any]]) -> float:
+    """Return the closest local metric distance to a simplified route section."""
+    if len(coordinates) < 2:
+        return float("inf")
+    mean_lat = math.radians(latitude)
+    meters_per_degree_latitude = 111_132.0
+    meters_per_degree_longitude = 111_320.0 * max(0.01, math.cos(mean_lat))
+    point_x = longitude * meters_per_degree_longitude
+    point_y = latitude * meters_per_degree_latitude
+    closest = float("inf")
+    for first, second in zip(coordinates, coordinates[1:]):
+        try:
+            ax = float(first["lng"]) * meters_per_degree_longitude
+            ay = float(first["lat"]) * meters_per_degree_latitude
+            bx = float(second["lng"]) * meters_per_degree_longitude
+            by = float(second["lat"]) * meters_per_degree_latitude
+        except (KeyError, TypeError, ValueError):
+            continue
+        dx, dy = bx - ax, by - ay
+        length_squared = dx * dx + dy * dy
+        ratio = 0.0 if length_squared <= 0.001 else max(
+            0.0, min(1.0, ((point_x - ax) * dx + (point_y - ay) * dy) / length_squared)
+        )
+        closest = min(closest, math.hypot(point_x - (ax + ratio * dx), point_y - (ay + ratio * dy)))
+    return closest
+
+
+def _attach_route_section_photos(
+    overlap: dict[str, Any],
+    photos_by_id: dict[str, dict[str, Any]],
+    observation_names: dict[str, list[str]],
+) -> None:
+    """Attach a few owner-visible photo records without returning their coordinates."""
+    candidates: list[tuple[str, dict[str, Any], float, float]] = []
+    for photo_id, photo in photos_by_id.items():
+        try:
+            latitude, longitude = float(photo.get("lat")), float(photo.get("lng"))
+        except (TypeError, ValueError):
+            continue
+        if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+            continue
+        candidates.append((photo_id, photo, latitude, longitude))
+    for section in overlap.get("segments", []):
+        scored: list[tuple[float, str, dict[str, Any]]] = []
+        coordinates = section.get("coordinates") or []
+        for photo_id, photo, latitude, longitude in candidates:
+            distance = _point_to_route_distance_meters(latitude, longitude, coordinates)
+            if distance <= 40:
+                scored.append((distance, photo_id, photo))
+        scored.sort(key=lambda item: (item[0], str(item[2].get("taken_at") or ""), item[1]))
+        section["nearby_photos"] = [
+            {
+                "id": photo_id,
+                "url": str(photo.get("thumbnail_url") or photo.get("public_url") or ""),
+                "caption": str(photo.get("caption") or ""),
+                "taken_at": photo.get("taken_at"),
+                "species_names": observation_names.get(photo_id, [])[:4],
+                "distance_meters": round(distance, 1),
+            }
+            for distance, photo_id, photo in scored[:3]
+        ]
+
+
+def _near_route_portions(route_groups: list[list[dict[str, float]]], target_groups: list[list[dict[str, float]]]) -> list[list[dict[str, float]]]:
+    target_points = [point for group in target_groups for point in group]
+    route_points = [point for group in route_groups for point in group]
+    if not target_points or not route_points:
+        return []
+    min_lat = min(float(point["lat"]) for point in target_points) - 0.025
+    max_lat = max(float(point["lat"]) for point in target_points) + 0.025
+    middle_lat = (min_lat + max_lat) / 2
+    longitude_padding = min(0.25, 0.025 / max(0.1, math.cos(math.radians(middle_lat))))
+    min_lng = min(float(point["lng"]) for point in target_points) - longitude_padding
+    max_lng = max(float(point["lng"]) for point in target_points) + longitude_padding
+    clipped: list[list[dict[str, float]]] = []
+    for group in route_groups:
+        current: list[dict[str, float]] = []
+        for point in group:
+            if min_lat <= float(point["lat"]) <= max_lat and min_lng <= float(point["lng"]) <= max_lng:
+                current.append(point)
+            else:
+                if len(current) >= 2:
+                    clipped.append(current)
+                current = []
+        if len(current) >= 2:
+            clipped.append(current)
+    return clipped
+
+
+def _route_start_moment(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+@app.get("/v1/hikes/{hike_id}/coverage", dependencies=[Depends(require_mobile_key)])
+def get_hike_coverage(hike_id: str) -> dict[str, Any]:
+    if hike_id == EVERYDAY_JOURNAL_ID:
+        return {
+            "status": "missing_route", "new_ground_miles": 0.0,
+            "current_traveled_miles": 0.0, "guidance": "Everyday observations do not have a recorded route.",
+        }
+    svc = get_services()
+    selected_hike = _get_visible_hike(svc.repository, hike_id)
+    visible_hikes = _visible_hikes(svc.repository)
+    visible_ids = [str(item.get("id") or "") for item in visible_hikes if item.get("id")]
+    route_rows = svc.repository.list_mobile_map_route_imports(visible_ids)
+    routes_by_id = {
+        str(row.get("hike_id") or ""): row
+        for row in route_rows
+        if row.get("hike_id")
+    }
+    selected_route = routes_by_id.get(hike_id) or svc.repository.get_mobile_hike_route_import(hike_id) or {}
+    current_groups = route_import_to_route_groups(selected_route)
+    if not current_groups:
+        return {
+            "status": "missing_route", "hike_id": hike_id,
+            "new_ground_miles": 0.0, "current_traveled_miles": 0.0,
+            "guidance": "This outing has no usable recorded route geometry.",
+        }
+    nearby_routes = []
+    first_order_uncertain = False
+    selected_day = str(selected_hike.get("hike_date") or "")[:10]
+    selected_start = _route_start_moment(selected_route.get("started_at") or selected_hike.get("started_at"))
+    for hike in visible_hikes:
+        prior_id = str(hike.get("id") or "")
+        if not prior_id or prior_id == hike_id:
+            continue
+        route = routes_by_id.get(prior_id)
+        if not route:
+            continue
+        groups = route_import_to_route_groups(route)
+        nearby_groups = _near_route_portions(groups, current_groups)
+        if not nearby_groups:
+            continue
+        prior_day = str(hike.get("hike_date") or "")[:10]
+        if prior_day < selected_day:
+            is_prior = True
+        elif prior_day > selected_day:
+            is_prior = False
+        else:
+            prior_start = _route_start_moment(route.get("started_at") or hike.get("started_at"))
+            if prior_start is not None and selected_start is not None:
+                is_prior = prior_start < selected_start
+            else:
+                is_prior = True
+                first_order_uncertain = True
+        if is_prior:
+            nearby_routes.append((hike, route, nearby_groups))
+
+    nearby_routes.sort(key=lambda item: (
+        str(item[0].get("hike_date") or ""),
+        _route_start_moment(item[1].get("started_at") or item[0].get("started_at")) or datetime.min.replace(tzinfo=UTC),
+        str(item[0].get("id") or ""),
+    ))
+    seen_routes: list[list[list[dict[str, float]]]] = []
+    unique_before = traveled_before = 0.0
+    prior_visit_count = 0
+    for _hike, _route, groups in nearby_routes:
+        coverage = build_personal_coverage(seen_routes, groups)
+        if coverage.get("status") != "complete":
+            continue
+        unique_before += float(coverage.get("new_ground_meters") or 0)
+        traveled_before += float(coverage.get("current_distance_meters") or 0)
+        prior_visit_count += 1
+        seen_routes.append(groups)
+    current = build_personal_coverage(seen_routes, current_groups)
+    current_traveled = float(current.get("current_distance_meters") or 0)
+    new_ground = float(current.get("new_ground_meters") or 0)
+    unique_total = unique_before + new_ground
+    segments = current.get("segments") or []
+    return {
+        **current,
+        "hike_id": hike_id,
+        "first_visit_uncertain": first_order_uncertain,
+        "nearby_prior_route_count": prior_visit_count,
+        "new_ground_miles": round(new_ground / 1609.344, 2),
+        "current_traveled_miles": round(current_traveled / 1609.344, 2),
+        "unique_recorded_miles_nearby": round(unique_total / 1609.344, 2),
+        "traveled_miles_nearby": round((traveled_before + current_traveled) / 1609.344, 2),
+        "mapped_trail_gap_available": False,
+        "guidance": (
+            "This view measures recorded personal routes. No verified mapped trail network is available for a trail-gap total."
+            + (" Same-day route order is unknown, so the first-visit claim is uncertain." if first_order_uncertain else "")
+        ),
+        "segments": segments,
+    }
 
 
 @app.post(
@@ -5977,6 +6847,811 @@ def create_field_mark(hike_id: str, payload: FieldMarkInput) -> dict[str, Any]:
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     return _field_mark_payload(saved)
+
+
+def _second_look_photo_rows(svc: Services, owner_id: str, photo_ids: list[str]) -> dict[str, dict[str, Any]]:
+    normalized_ids = list(dict.fromkeys(value for value in photo_ids if value))
+    if not normalized_ids:
+        return {}
+    try:
+        rows = svc.client.table("photos").select(
+            "id,hike_id,owner_user_id,lat,lng,taken_at,created_at,caption,public_url,storage_path,thumbnail_storage_path:exif_json->>hikejournal_thumbnail_storage_path"
+        ).eq("owner_user_id", owner_id).in_("id", normalized_ids).execute().data or []
+    except Exception:
+        rows = []
+    return {str(row.get("id") or ""): row for row in rows}
+
+
+def _second_look_observation_summary(observation: dict[str, Any], photo: dict[str, Any] | None) -> dict[str, Any]:
+    return {
+        "id": str(observation.get("id") or ""),
+        "photo_id": str(observation.get("photo_id") or ""),
+        "hike_id": str(observation.get("hike_id") or "") or None,
+        "taxon_id": observation.get("taxon_id"),
+        "species_taxon_id": observation.get("species_taxon_id"),
+        "rank": observation.get("rank"),
+        "common_name": str(observation.get("common_name") or ""),
+        "scientific_name": str(observation.get("scientific_name") or ""),
+        "status": str(observation.get("status") or ""),
+        "updated_at": observation.get("updated_at"),
+        "photo": {
+            "id": str(photo.get("id") or ""),
+            "hike_id": str(photo.get("hike_id") or "") or None,
+            "taken_at": photo.get("taken_at"),
+            "caption": str(photo.get("caption") or ""),
+            "url": str(photo.get("public_url") or ""),
+            "thumbnail_url": str(photo.get("thumbnail_storage_path") or ""),
+            "lat": photo.get("lat"),
+            "lng": photo.get("lng"),
+        } if photo else None,
+    }
+
+
+@app.get("/v1/second-look", dependencies=[Depends(require_mobile_key)])
+def get_second_look() -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        candidates = svc.client.table("second_look_candidates").select("*").eq(
+            "owner_user_id", owner_id
+        ).eq("status", "open").order("created_at", desc=True).limit(200).execute().data or []
+        questions = svc.client.table("journal_research_questions").select("*").eq(
+            "owner_user_id", owner_id
+        ).in_("status", ["open", "snoozed"]).order("updated_at", desc=True).limit(200).execute().data or []
+        question_ids = [str(row.get("id") or "") for row in questions]
+        links = svc.client.table("journal_research_question_photos").select(
+            "question_id,photo_id,role"
+        ).eq("owner_user_id", owner_id).in_("question_id", question_ids).execute().data or [] if question_ids else []
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Second Look is unavailable until its migration is applied.") from exc
+
+    observation_ids = list(dict.fromkeys(
+        str(row.get(field) or "")
+        for row in candidates
+        for field in ("changed_observation_id", "related_observation_id")
+        if row.get(field)
+    ))
+    observations = svc.repository.list_observations_by_ids(observation_ids) if observation_ids else []
+    observations_by_id = {str(row.get("id") or ""): row for row in observations}
+    photo_ids = [str(row.get("photo_id") or "") for row in observations if row.get("photo_id")]
+    photo_ids.extend(str(row.get("photo_id") or "") for row in links if row.get("photo_id"))
+    photo_ids.extend(str(row.get("anchor_photo_id") or "") for row in questions if row.get("anchor_photo_id"))
+    photos = _second_look_photo_rows(svc, owner_id, photo_ids)
+    links_by_question: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for link in links:
+        photo = photos.get(str(link.get("photo_id") or ""))
+        if photo:
+            links_by_question[str(link.get("question_id") or "")].append({"role": link.get("role"), "photo": photo})
+
+    candidate_payloads = []
+    for row in candidates:
+        changed = observations_by_id.get(str(row.get("changed_observation_id") or ""))
+        related = observations_by_id.get(str(row.get("related_observation_id") or ""))
+        if not changed or not related:
+            continue
+        changed_photo = photos.get(str(changed.get("photo_id") or ""))
+        related_photo = photos.get(str(related.get("photo_id") or ""))
+        if not changed_photo or not related_photo:
+            continue
+        candidate_payloads.append({
+            "id": str(row.get("id") or ""),
+            "source_event_id": str(row.get("source_event_id") or ""),
+            "former_taxon_id": row.get("former_taxon_id"),
+            "former_name": str(row.get("former_name") or ""),
+            "former_rank": str(row.get("former_rank") or ""),
+            "match_reason": str(row.get("match_reason") or "same_confirmed_taxon"),
+            "related_revision": row.get("related_revision"),
+            "created_at": row.get("created_at"),
+            "changed": _second_look_observation_summary(changed, changed_photo),
+            "related": _second_look_observation_summary(related, related_photo),
+        })
+    question_payloads = []
+    for row in questions:
+        anchor_photo = photos.get(str(row.get("anchor_photo_id") or ""))
+        question_payloads.append({
+            **{key: value for key, value in row.items() if key not in {"owner_user_id"}},
+            "photos": links_by_question.get(str(row.get("id") or ""), []),
+            "anchor_photo": anchor_photo,
+        })
+    return {"candidates": candidate_payloads, "questions": question_payloads}
+
+
+@app.post("/v1/research-questions", dependencies=[Depends(require_mobile_key)], status_code=201)
+def create_research_question(payload: ResearchQuestionInput) -> dict[str, Any]:
+    if (payload.private_lat is None) != (payload.private_lng is None):
+        raise HTTPException(status_code=422, detail="A private map pin needs both coordinates.")
+    if payload.withdraw_confirmation and not payload.observation_id:
+        raise HTTPException(status_code=422, detail="Choose a confirmed observation before withdrawing its ID.")
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    operation_id = _normalize_client_uuid(payload.operation_id, field_name="Operation ID") if payload.operation_id else None
+    question_id = _normalize_client_uuid(payload.question_id, field_name="Question ID") if payload.question_id else None
+    if operation_id:
+        try:
+            existing = svc.client.table("journal_research_questions").select("*").eq(
+                "owner_user_id", owner_id
+            ).eq("operation_id", str(operation_id)).limit(1).execute().data or []
+            if existing:
+                return {**existing[0], "owner_user_id": None, "confirmation_withdrawn": False, "photos": []}
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Could not check the saved research question operation.") from exc
+    photo = None
+    observation = None
+    if payload.observation_id:
+        matches = svc.repository.list_observations_by_ids([payload.observation_id])
+        if not matches:
+            raise HTTPException(status_code=404, detail="Observation not found.")
+        observation = matches[0]
+        visible_hike_ids = {str(hike.get("id") or "") for hike in _visible_hikes(svc.repository)}
+        if not record_visible_for_user(observation, visible_hike_ids, _user_context()):
+            raise HTTPException(status_code=404, detail="Observation not found.")
+        if payload.photo_id and str(observation.get("photo_id") or "") != payload.photo_id:
+            raise HTTPException(status_code=422, detail="The photo and observation do not match.")
+        payload_photo_id = str(observation.get("photo_id") or "")
+    else:
+        payload_photo_id = payload.photo_id or ""
+    if payload_photo_id:
+        _, photo = _get_visible_photo(payload_photo_id)
+    if payload.hike_id:
+        _get_visible_hike(svc.repository, payload.hike_id)
+        if photo and str(photo.get("hike_id") or "") not in {"", payload.hike_id}:
+            raise HTTPException(status_code=422, detail="The hike and photo do not match.")
+
+    sanitized_taxa = []
+    for taxon in payload.candidate_taxa:
+        item: dict[str, Any] = {}
+        raw_id = taxon.get("taxon_id")
+        try:
+            if raw_id is not None:
+                item["taxon_id"] = max(1, int(raw_id))
+        except (TypeError, ValueError):
+            continue
+        for key, limit in (("common_name", 240), ("scientific_name", 240), ("rank", 80)):
+            value = str(taxon.get(key) or "").strip()[:limit]
+            if value:
+                item[key] = value
+        if item:
+            sanitized_taxa.append(item)
+    question_payload = {
+        "owner_user_id": owner_id,
+        "operation_id": str(operation_id) if operation_id else None,
+        "observation_id": str(observation.get("id") or "") or None if observation else None,
+        "anchor_photo_id": str(photo.get("id") or "") or None if photo else None,
+        "hike_id": payload.hike_id or (str(photo.get("hike_id") or "") or None if photo else None),
+        "question": payload.question.strip(),
+        "tentative_taxon_id": payload.tentative_taxon_id,
+        "tentative_name": payload.tentative_name.strip(),
+        "candidate_taxa": sanitized_taxa,
+        "evidence": payload.evidence.strip(),
+        "private_lat": payload.private_lat,
+        "private_lng": payload.private_lng,
+        "revisit_on": payload.revisit_on.isoformat() if payload.revisit_on else None,
+        "status": "open",
+    }
+    if question_id:
+        question_payload["id"] = str(question_id)
+    try:
+        rows = svc.client.table("journal_research_questions").insert(question_payload).execute().data or []
+        if not rows:
+            raise RuntimeError("Question insert returned no row.")
+        row = rows[0]
+        if photo:
+            svc.client.table("journal_research_question_photos").upsert({
+                "owner_user_id": owner_id,
+                "question_id": row["id"],
+                "photo_id": photo["id"],
+                "role": "anchor",
+            }, on_conflict="question_id,photo_id").execute()
+        svc.client.table("journal_research_question_events").insert({
+            "owner_user_id": owner_id,
+            "question_id": row["id"],
+            "event_type": "created",
+            "operation_id": str(operation_id) if operation_id else None,
+            "details": {"source": "mobile"},
+        }).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not save this private research question.") from exc
+    withdrawn = False
+    if payload.withdraw_confirmation and observation:
+        if observation.get("status") != "confirmed" or not observation.get("updated_at"):
+            raise HTTPException(status_code=409, detail="The question was saved, but this identification changed. Refresh before withdrawing confirmation.")
+        try:
+            updated = svc.client.table("species_observations").update({
+                "status": "unresolved",
+                "identification_confidence": "tentative",
+            }).eq("id", str(observation["id"])).eq("status", "confirmed").eq(
+                "updated_at", observation["updated_at"]
+            ).execute().data or []
+            if not updated:
+                raise HTTPException(status_code=409, detail="The question was saved, but this identification changed. Refresh before withdrawing confirmation.")
+            withdrawn = True
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="The question was saved, but its confirmation status could not be changed.") from exc
+    photo_summary = _second_look_photo_rows(svc, owner_id, [str(photo["id"])]) if photo else {}
+    return {**row, "owner_user_id": None, "confirmation_withdrawn": withdrawn, "photos": [{"role": "anchor", "photo": photo_summary[str(photo["id"])]}] if photo else []}
+
+
+@app.post("/v1/second-look/candidates/{candidate_id}/decision", dependencies=[Depends(require_mobile_key)])
+def decide_second_look_candidate(candidate_id: str, payload: SecondLookDecisionInput) -> dict[str, Any]:
+    operation_id = _normalize_client_uuid(payload.operation_id, field_name="Operation ID")
+    candidate_uuid = _normalize_client_uuid(candidate_id, field_name="Second Look ID")
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        rows = svc.client.table("second_look_candidates").select("related_revision").eq(
+            "id", str(candidate_uuid)
+        ).eq("owner_user_id", owner_id).eq("status", "open").limit(1).execute().data or []
+        if not rows:
+            raise HTTPException(status_code=404, detail="Second Look item not found.")
+        expected_revision = payload.expected_revision or rows[0].get("related_revision")
+        parameters = {
+            "p_user_id": owner_id,
+            "p_candidate_id": str(candidate_uuid),
+            "p_operation_id": str(operation_id),
+            "p_expected_revision": expected_revision,
+            "p_action": payload.decision,
+            "p_taxon_id": payload.taxon_id,
+            "p_species_taxon_id": payload.species_taxon_id,
+            "p_rank": payload.rank,
+            "p_iconic_taxon_name": payload.iconic_taxon_name,
+            "p_common_name": payload.common_name,
+            "p_scientific_name": payload.scientific_name,
+            "p_question": payload.question,
+            "p_candidate_taxa": payload.candidate_taxa,
+            "p_note": payload.note,
+        }
+        result = svc.client.rpc("decide_second_look_candidate", parameters).execute().data
+        if isinstance(result, list):
+            result = result[0] if result else None
+        if not isinstance(result, dict):
+            raise RuntimeError("Decision RPC returned no result.")
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
+        message = str(exc).casefold()
+        if "changed" in message or "stale" in message or "already decided" in message:
+            raise HTTPException(status_code=409, detail="This photo changed while you were reviewing it. Refresh Second Look.") from exc
+        raise HTTPException(status_code=503, detail="Could not save this Second Look decision.") from exc
+
+
+@app.put("/v1/research-questions/{question_id}", dependencies=[Depends(require_mobile_key)])
+def update_research_question(question_id: str, payload: ResearchQuestionUpdateInput) -> dict[str, Any]:
+    question_uuid = _normalize_client_uuid(question_id, field_name="Question ID")
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    operation_id = _normalize_client_uuid(payload.operation_id, field_name="Operation ID") if payload.operation_id else None
+    if operation_id:
+        seen = svc.client.table("journal_research_question_events").select("question_id").eq(
+            "owner_user_id", owner_id
+        ).eq("operation_id", str(operation_id)).limit(1).execute().data or []
+        if seen:
+            return {"id": str(question_uuid), "status": "unchanged", "operation_replayed": True}
+    query = svc.client.table("journal_research_questions").select("*").eq(
+        "id", str(question_uuid)
+    ).eq("owner_user_id", owner_id).limit(1).execute()
+    rows = query.data or []
+    if not rows:
+        raise HTTPException(status_code=404, detail="Research question not found.")
+    current = rows[0]
+    if payload.confirm_identification:
+        if payload.action != "resolve" or not current.get("observation_id"):
+            raise HTTPException(status_code=422, detail="Only a question linked to an observation can confirm an identification.")
+        if payload.taxon_id is None or not payload.common_name or not payload.scientific_name:
+            raise HTTPException(status_code=422, detail="A taxon and both display names are required to resolve this identification.")
+        matches = svc.repository.list_observations_by_ids([str(current["observation_id"])])
+        if not matches:
+            raise HTTPException(status_code=404, detail="The linked observation was deleted.")
+        observation = matches[0]
+        visible_hike_ids = {str(hike.get("id") or "") for hike in _visible_hikes(svc.repository)}
+        if not record_visible_for_user(observation, visible_hike_ids, _user_context()):
+            raise HTTPException(status_code=404, detail="The linked observation was deleted.")
+        already_confirmed = (
+            observation.get("status") == "confirmed"
+            and str(observation.get("taxon_id") or "") == str(payload.taxon_id)
+            and str(observation.get("common_name") or "") == payload.common_name.strip()
+            and str(observation.get("scientific_name") or "") == payload.scientific_name.strip()
+        )
+        if not already_confirmed:
+            if observation.get("status") != "unresolved" or not observation.get("updated_at"):
+                raise HTTPException(status_code=409, detail="The linked observation changed. Refresh the research question.")
+            try:
+                updated_observation = svc.client.table("species_observations").update({
+                    "status": "confirmed",
+                    "taxon_id": payload.taxon_id,
+                    "species_taxon_id": payload.species_taxon_id,
+                    "rank": payload.rank,
+                    "iconic_taxon_name": payload.iconic_taxon_name,
+                    "common_name": payload.common_name.strip(),
+                    "scientific_name": payload.scientific_name.strip(),
+                    "source": "manual_override",
+                    "identification_confidence": "confident",
+                    "identification_provenance": "user",
+                    "confidence": 1.0,
+                }).eq("id", str(observation["id"])).eq("updated_at", observation["updated_at"]).eq(
+                    "status", "unresolved"
+                ).execute().data or []
+                if not updated_observation:
+                    raise HTTPException(status_code=409, detail="The linked observation changed. Refresh the research question.")
+            except HTTPException:
+                raise
+            except Exception as exc:
+                raise HTTPException(status_code=503, detail="Could not confirm this identification.") from exc
+    if payload.action == "link_photo":
+        if not payload.photo_id:
+            raise HTTPException(status_code=422, detail="Choose a photo to link.")
+        _, photo = _get_visible_photo(payload.photo_id)
+        try:
+            svc.client.table("journal_research_question_photos").upsert({
+                "owner_user_id": owner_id, "question_id": str(question_uuid),
+                "photo_id": payload.photo_id, "role": "evidence",
+            }, on_conflict="question_id,photo_id").execute()
+            event_type = "linked_photo"
+            details = {"photo_id": payload.photo_id}
+            result = {"id": str(question_uuid), "status": current.get("status"), "photo_id": photo["id"]}
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Could not link this photo.") from exc
+    else:
+        next_status = {
+            "snooze": "snoozed", "reopen": "open", "resolve": "resolved", "dismiss": "dismissed",
+        }[payload.action]
+        update = {"status": next_status, "snoozed_until": payload.snoozed_until.isoformat() if payload.action == "snooze" and payload.snoozed_until else None}
+        if payload.action in {"resolve", "dismiss"}:
+            update["resolution_note"] = payload.resolution_note.strip()
+        try:
+            updated = svc.client.table("journal_research_questions").update(update).eq(
+                "id", str(question_uuid)
+            ).eq("owner_user_id", owner_id).eq("status", current.get("status")).execute().data or []
+            if not updated:
+                raise HTTPException(status_code=409, detail="This research question changed. Refresh and try again.")
+            event_type = {"snooze": "snoozed", "reopen": "reopened", "resolve": "resolved", "dismiss": "dismissed"}[payload.action]
+            details = {"note": payload.resolution_note.strip()}
+            result = updated[0]
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(status_code=503, detail="Could not update this research question.") from exc
+    try:
+        svc.client.table("journal_research_question_events").insert({
+            "owner_user_id": owner_id, "question_id": str(question_uuid),
+            "event_type": event_type, "operation_id": str(operation_id) if operation_id else None,
+            "details": details,
+        }).execute()
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="The question changed, but its history could not be saved.") from exc
+    return result
+
+
+@app.get("/v1/field-guide/blind-spots", dependencies=[Depends(require_mobile_key)])
+def get_field_guide_blind_spots(
+    place_id: str | None = None,
+    taxon_id: int | None = Query(default=None, ge=1),
+    gap_type: str | None = None,
+    limit: int = Query(default=20, ge=1, le=50),
+) -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    observations, photos_by_id, hikes_by_id = _visible_species_data(svc)
+    photo_ids = list(dict.fromkeys(str(item.get("photo_id") or "") for item in observations if item.get("photo_id")))
+    if photo_ids:
+        reviews = svc.client.table("field_guide_photo_reviews").select(
+            "photo_id,checked,view_tags,note,updated_at"
+        ).eq("owner_user_id", owner_id).in_("photo_id", photo_ids).execute().data or []
+    else:
+        reviews = []
+    actions = svc.client.table("field_guide_blind_spot_actions").select(
+        "subject_key,action,snoozed_until"
+    ).eq("owner_user_id", owner_id).execute().data or []
+    enriched = []
+    for observation in observations:
+        photo = photos_by_id.get(str(observation.get("photo_id") or ""), {})
+        hike = hikes_by_id.get(str(observation.get("hike_id") or ""), {})
+        enriched.append({
+            **observation,
+            "observed_on": observation.get("observed_on") or _observed_on(photo, hike),
+            "hike_date": str(hike.get("hike_date") or ""),
+            "place_id": hike.get("location_id"),
+            "place_name": hike.get("location_name") or "",
+        })
+    result = build_field_guide_blind_spots(enriched, reviews, actions=actions, max_items=50)
+    suggestions = result["suggestions"]
+    observation_by_photo: dict[str, dict[str, Any]] = {}
+    for observation in enriched:
+        photo_id = str(observation.get("photo_id") or "")
+        if photo_id:
+            observation_by_photo.setdefault(photo_id, observation)
+    photo_summaries: dict[str, dict[str, Any]] = {}
+    decorate_media_row = getattr(svc.repository, "decorate_media_row", None)
+    for photo_id in dict.fromkeys(
+        str(photo_id)
+        for suggestion in suggestions
+        for photo_id in suggestion.get("photo_ids", [])
+    ):
+        photo = photos_by_id.get(photo_id)
+        if not photo:
+            continue
+        media = decorate_media_row(photo) if callable(decorate_media_row) else {}
+        observation = observation_by_photo.get(photo_id, {})
+        photo_summaries[photo_id] = {
+            "id": photo_id,
+            "hike_id": str(photo.get("hike_id") or "") or None,
+            "taken_at": photo.get("taken_at"),
+            "caption": str(photo.get("caption") or ""),
+            "url": str(media.get("public_url") or photo.get("public_url") or ""),
+            "thumbnail_url": str(media.get("thumbnail_url") or photo.get("thumbnail_url") or ""),
+            "checked": next((bool(row.get("checked")) for row in reviews if str(row.get("photo_id") or "") == photo_id), False),
+            "view_tags": next((row.get("view_tags") or [] for row in reviews if str(row.get("photo_id") or "") == photo_id), []),
+            "status": str(observation.get("status") or "confirmed"),
+        }
+    for suggestion in suggestions:
+        suggestion["photos"] = [photo_summaries[photo_id] for photo_id in suggestion.get("photo_ids", []) if photo_id in photo_summaries]
+    if place_id:
+        suggestions = [item for item in suggestions if place_id in item["place_ids"]]
+    if taxon_id is not None:
+        suggestions = [item for item in suggestions if str(item.get("taxon_id") or "") == str(taxon_id)]
+    if gap_type:
+        suggestions = [item for item in suggestions if item["gap_type"] == gap_type]
+    result["suggestions"] = suggestions[:limit]
+    result["filters"] = {"place_id": place_id, "taxon_id": taxon_id, "gap_type": gap_type}
+    return result
+
+
+@app.put("/v1/field-guide/photo-reviews/{photo_id}", dependencies=[Depends(require_mobile_key)])
+def update_field_guide_photo_review(photo_id: str, payload: PhotoViewReviewInput) -> dict[str, Any]:
+    photo_uuid = _normalize_client_uuid(photo_id, field_name="Photo ID")
+    svc, photo = _get_visible_photo(str(photo_uuid))
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        rows = svc.client.table("field_guide_photo_reviews").upsert({
+            "owner_user_id": owner_id,
+            "photo_id": str(photo_uuid),
+            "checked": payload.checked,
+            "view_tags": list(dict.fromkeys(payload.view_tags)),
+            "note": payload.note.strip(),
+        }, on_conflict="owner_user_id,photo_id").execute().data or []
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not save the photo review.") from exc
+    return rows[0] if rows else {"photo_id": str(photo_uuid), "checked": payload.checked, "view_tags": payload.view_tags}
+
+
+@app.put("/v1/field-guide/blind-spots/{subject_key}", dependencies=[Depends(require_mobile_key)])
+def update_blind_spot_action(subject_key: str, payload: BlindSpotActionInput) -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    observations, photos_by_id, hikes_by_id = _visible_species_data(svc)
+    visible_rows = [
+        {
+            **item,
+            "observed_on": item.get("observed_on") or _observed_on(
+                photos_by_id.get(str(item.get("photo_id") or ""), {}),
+                hikes_by_id.get(str(item.get("hike_id") or ""), {}),
+            ),
+        }
+        for item in observations
+    ]
+    valid_keys = {
+        item["subject_key"]
+        for item in build_field_guide_blind_spots(visible_rows, max_items=50)["suggestions"]
+    }
+    if subject_key not in valid_keys:
+        raise HTTPException(status_code=404, detail="Blind spot suggestion not found.")
+    if payload.action == "snoozed" and payload.snoozed_until is None:
+        raise HTTPException(status_code=422, detail="Choose a date to snooze this suggestion until.")
+    try:
+        rows = svc.client.table("field_guide_blind_spot_actions").upsert({
+            "owner_user_id": owner_id,
+            "subject_key": subject_key,
+            "action": payload.action,
+            "snoozed_until": payload.snoozed_until.isoformat() if payload.snoozed_until else None,
+        }, on_conflict="owner_user_id,subject_key").execute().data or []
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not save this Field Guide action.") from exc
+    return rows[0] if rows else {"subject_key": subject_key, "action": payload.action}
+
+
+def _trail_medal_history_payload(svc: Services, *, reconcile: bool) -> dict[str, Any]:
+    owner_id = current_entitlement_user_id(svc)
+    hikes = _visible_hikes(svc.repository)
+    observations, _, _ = _visible_species_data(svc)
+    context = _user_context()
+    quests = [
+        quest
+        for quest in svc.repository.list_species_quests(
+            owner_subject=context.get("subject"), owner_email=context.get("email")
+        )
+        if _quest_visible_for_context(quest, context)
+    ]
+    current = calculate_trail_badges(hikes, observations, quests)
+    inferred = infer_first_unlocks(hikes, observations, quests)
+    if reconcile:
+        for row in inferred.values():
+            payload = {
+                "owner_user_id": owner_id,
+                "badge_id": row["badge_id"],
+                "rule_version": row["rule_version"],
+                "earned_at": row["unlocked_at"],
+                "date_precision": row["precision"],
+                "evidence_type": row["evidence_type"],
+                "source_id": row["source_id"],
+                "source_hike_id": row["hike_id"],
+                "metric_snapshot": row["metric_snapshot"],
+            }
+            svc.client.table("trail_medal_unlocks").upsert(
+                payload,
+                on_conflict="owner_user_id,badge_id",
+                ignore_duplicates=True,
+            ).execute()
+        metrics = {badge.definition.metric: badge.current for badge in current}
+        svc.client.table("trail_medal_reconcile_state").upsert({
+            "owner_user_id": owner_id,
+            "rule_version": TRAIL_BADGE_RULE_VERSION,
+            "last_metrics": metrics,
+        }, on_conflict="owner_user_id").execute()
+    stored = svc.client.table("trail_medal_unlocks").select("*").eq(
+        "owner_user_id", owner_id
+    ).order("earned_at", desc=False).execute().data or []
+    stored_by_badge = {str(row.get("badge_id") or ""): row for row in stored}
+    history = []
+    for badge in current:
+        row = stored_by_badge.get(badge.definition.id) or inferred.get(badge.definition.id)
+        history.append({
+            "badge_id": badge.definition.id,
+            "title": badge.definition.title,
+            "requirement": badge.definition.requirement,
+            "category": badge.definition.category.key,
+            "metric": badge.definition.metric,
+            "target": badge.definition.target,
+            "current": badge.current,
+            "eligible_now": badge.earned,
+            "first_unlock": row,
+        })
+    return {
+        "rule_version": TRAIL_BADGE_RULE_VERSION,
+        "reconciled": reconcile,
+        "medals": history,
+        "guidance": "Dates are recorded only when journal history supports a crossing; corrections change current progress without erasing a first unlock.",
+    }
+
+
+@app.get("/v1/trail-medals", dependencies=[Depends(require_mobile_key)])
+def get_trail_medal_history() -> dict[str, Any]:
+    svc = get_services()
+    try:
+        return _trail_medal_history_payload(svc, reconcile=False)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Trail Medal history is unavailable until its migration is applied.") from exc
+
+
+@app.post("/v1/trail-medals/reconcile", dependencies=[Depends(require_mobile_key)])
+def reconcile_trail_medal_history(payload: TrailMedalReconcileInput) -> dict[str, Any]:
+    svc = get_services()
+    try:
+        return _trail_medal_history_payload(svc, reconcile=not payload.dry_run)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Trail Medal history could not be reconciled.") from exc
+
+
+def _make_yearbook(
+    svc: Services,
+    *,
+    period_type: str,
+    period_start: date,
+    owner_id: str,
+    include_saved_edits: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    preference_rows = svc.client.table("journal_report_preferences").select("time_zone").eq(
+        "owner_user_id", owner_id
+    ).limit(1).execute().data or []
+    time_zone = str(preference_rows[0].get("time_zone") or "UTC") if preference_rows else "UTC"
+    try:
+        ZoneInfo(time_zone)
+    except ZoneInfoNotFoundError:
+        time_zone = "UTC"
+    normalized_period_start = period_start.replace(day=1) if period_type == "month" else date(period_start.year, 1, 1)
+    edit_rows = svc.client.table("journal_yearbook_edits").select("*").eq(
+        "owner_user_id", owner_id
+    ).eq("period_type", period_type).eq("period_start", normalized_period_start.isoformat()).limit(1).execute().data or []
+    edits = edit_rows[0] if edit_rows else {}
+    active_edits = edits if include_saved_edits else {}
+    hikes = _visible_hikes(svc.repository)
+    observations, photos_by_id, hikes_by_id = _visible_species_data(svc)
+    all_observations = observations
+    medals = svc.client.table("trail_medal_unlocks").select("*").eq("owner_user_id", owner_id).execute().data or []
+    questions = svc.client.table("journal_research_questions").select(
+        "id,question,status,revisit_on,snoozed_until,tentative_taxon_id,tentative_name,anchor_photo_id,private_lat,private_lng"
+    ).eq("owner_user_id", owner_id).in_("status", ["open", "snoozed"]).execute().data or []
+    yearbook = build_yearbook(
+        period_type=period_type,
+        period_start=period_start,
+        hikes=hikes,
+        observations=all_observations,
+        photos_by_id=photos_by_id,
+        medals=medals,
+        questions=questions,
+        time_zone=time_zone,
+        cover_photo_id=str(active_edits.get("cover_photo_id") or "") or None,
+        hidden_photo_ids=active_edits.get("hidden_photo_ids") or [],
+        note=str(active_edits.get("note") or ""),
+    )
+    hike_ids = [str(item["id"]) for item in yearbook["outings"] if item.get("id")]
+    route_rows = svc.repository.list_mobile_map_route_imports(hike_ids) if hike_ids else []
+    routes = []
+    for route_row in route_rows:
+        hike_id = str(route_row.get("hike_id") or "")
+        groups = route_import_to_route_groups(route_row)
+        simplified = []
+        for group in groups:
+            stride = max(1, len(group) // 200)
+            reduced = group[::stride]
+            if group and reduced[-1] != group[-1]:
+                reduced.append(group[-1])
+            simplified.append(reduced)
+        routes.append({"hike_id": hike_id, "route_segments": simplified})
+    yearbook["routes"] = routes[:100]
+    return yearbook, edits
+
+
+@app.get("/v1/yearbook", dependencies=[Depends(require_mobile_key)])
+def get_yearbook(
+    period_type: Literal["month", "year"],
+    period_start: date,
+) -> dict[str, Any]:
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        yearbook, _ = _make_yearbook(svc, period_type=period_type, period_start=period_start, owner_id=owner_id, include_saved_edits=False)
+        return yearbook
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Yearbook data is unavailable until its migrations are applied.") from exc
+
+
+@app.put("/v1/yearbook/preferences", dependencies=[Depends(require_mobile_key)])
+def update_yearbook_preferences(payload: YearbookPreferencesInput) -> dict[str, Any]:
+    try:
+        ZoneInfo(payload.time_zone)
+    except ZoneInfoNotFoundError as exc:
+        raise HTTPException(status_code=422, detail="Choose a valid report time zone.") from exc
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        rows = svc.client.table("journal_report_preferences").upsert({
+            "owner_user_id": owner_id,
+            "time_zone": payload.time_zone,
+        }, on_conflict="owner_user_id").execute().data or []
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not save the report time zone.") from exc
+    return rows[0] if rows else {"time_zone": payload.time_zone}
+
+
+@app.put("/v1/yearbook/{period_type}/{period_start}", dependencies=[Depends(require_mobile_key)])
+def save_yearbook_edits(
+    period_type: Literal["month", "year"],
+    period_start: date,
+    payload: YearbookEditInput,
+) -> dict[str, Any]:
+    if period_type == "month":
+        period_start = period_start.replace(day=1)
+    else:
+        period_start = date(period_start.year, 1, 1)
+    cover_id = _normalize_client_uuid(payload.cover_photo_id, field_name="Cover photo ID") if payload.cover_photo_id else None
+    hidden_ids = list(dict.fromkeys(str(_normalize_client_uuid(value, field_name="Hidden photo ID")) for value in payload.hidden_photo_ids))
+    svc = get_services()
+    owner_id = current_entitlement_user_id(svc)
+    try:
+        yearbook, _ = _make_yearbook(svc, period_type=period_type, period_start=period_start, owner_id=owner_id)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not validate this Yearbook edition.") from exc
+    valid_photo_ids = {str(item["photo_id"]) for item in yearbook["photos"]}
+    if (cover_id and str(cover_id) not in valid_photo_ids) or not set(hidden_ids).issubset(valid_photo_ids):
+        raise HTTPException(status_code=422, detail="Cover and hidden photos must belong to this edition.")
+    try:
+        rows = svc.client.table("journal_yearbook_edits").upsert({
+            "owner_user_id": owner_id,
+            "period_type": period_type,
+            "period_start": period_start.isoformat(),
+            "cover_photo_id": str(cover_id) if cover_id else None,
+            "hidden_photo_ids": hidden_ids,
+            "note": payload.note.strip(),
+        }, on_conflict="owner_user_id,period_type,period_start").execute().data or []
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not save Yearbook edits.") from exc
+    return rows[0] if rows else {"period_type": period_type, "period_start": period_start.isoformat()}
+
+
+@app.get("/v1/botanical-atlas", dependencies=[Depends(require_mobile_key)])
+def get_botanical_atlas(
+    year: int | None = Query(default=None, ge=1800, le=2200),
+    month: int | None = Query(default=None, ge=1, le=12),
+    taxon_id: int | None = Query(default=None, ge=1),
+    phenophase: str | None = Query(default=None, max_length=80),
+    ecology_status: Literal["native", "non_native", "invasive", "unknown"] | None = None,
+    place_id: str | None = Query(default=None, max_length=160),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=100, ge=1, le=500),
+    evidence_limit: int = Query(default=12, ge=1, le=100),
+) -> dict[str, Any]:
+    svc = get_services()
+    _owner_id = current_entitlement_user_id(svc)
+    observations, photos_by_id, hikes_by_id = _visible_species_data(svc)
+    relevant_hikes = {
+        str(item.get("hike_id") or "")
+        for item in observations
+        if item.get("hike_id")
+    }
+    if place_id:
+        relevant_hikes = {
+            hike_id for hike_id in relevant_hikes
+            if str(hikes_by_id.get(hike_id, {}).get("location_id") or "") == place_id
+        }
+    route_hike_ids = sorted(
+        relevant_hikes,
+        key=lambda hike_id: (
+            str(hikes_by_id.get(hike_id, {}).get("hike_date") or ""),
+            str(hikes_by_id.get(hike_id, {}).get("started_at") or ""),
+            hike_id,
+        ),
+        reverse=True,
+    )
+    route_limit = 250
+    route_rows = svc.repository.list_mobile_map_route_imports(route_hike_ids[:route_limit]) if route_hike_ids else []
+    routes_by_hike = {
+        str(item.get("hike_id") or ""): route_import_to_route_groups(item)
+        for item in route_rows
+        if item.get("hike_id")
+    }
+    result = build_botanical_atlas(
+        observations=observations,
+        photos_by_id=photos_by_id,
+        hikes_by_id=hikes_by_id,
+        routes_by_hike=routes_by_hike,
+        year=year,
+        month=month,
+        taxon_id=taxon_id,
+        phenophase=phenophase,
+        ecology_status=ecology_status,
+        place_id=place_id,
+        offset=offset,
+        limit=limit,
+        evidence_limit=evidence_limit,
+    )
+    _attach_botanical_atlas_photo_details(result, photos_by_id)
+    result["route_coverage_complete"] = len(route_hike_ids) <= route_limit
+    result["routes_evaluated"] = len(routes_by_hike)
+    if not result["route_coverage_complete"]:
+        result["guidance"] += " Route overlays cover only the most recent 250 relevant outings; route distance summaries may be incomplete."
+    return result
+
+
+def _attach_botanical_atlas_photo_details(
+    result: dict[str, Any], photos_by_id: dict[str, dict[str, Any]]
+) -> None:
+    """Add owner-visible drill-down media while keeping precise coordinates private."""
+    def atlas_photo(photo_id: Any) -> dict[str, Any] | None:
+        photo = photos_by_id.get(str(photo_id or ""))
+        if not photo:
+            return None
+        return {
+            "id": str(photo.get("id") or ""),
+            "url": str(photo.get("thumbnail_url") or photo.get("public_url") or ""),
+            "caption": str(photo.get("caption") or ""),
+            "taken_at": photo.get("taken_at"),
+            "hike_id": str(photo.get("hike_id") or "") or None,
+        }
+
+    for cell in result.get("cells", []):
+        for species in cell.get("species", []):
+            species["photos"] = [
+                item for item in (atlas_photo(photo_id) for photo_id in species.get("photo_ids", [])) if item
+            ]
+            species["uncertain_photos"] = [
+                item for item in (atlas_photo(photo_id) for photo_id in species.get("uncertain_photo_ids", [])) if item
+            ]
+    for evidence in result.get("unlocated_evidence", []):
+        evidence["photo"] = atlas_photo(evidence.get("photo_id"))
 
 
 @app.put(

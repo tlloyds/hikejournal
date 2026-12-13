@@ -6,6 +6,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import androidx.room.withTransaction
 import com.hikejournal.app.data.local.OfflineDatabase
+import com.hikejournal.app.data.withAccountDataMutation
 import com.hikejournal.app.data.local.TrackingPointEntity
 import com.hikejournal.app.data.local.TrackingSessionEntity
 import java.io.File
@@ -68,7 +69,7 @@ class TrackingRepository private constructor(
             initialValue = null,
         )
 
-    suspend fun start(): TrackingSnapshot {
+    suspend fun start(): TrackingSnapshot = withAccountDataMutation {
         val prerequisites = TrackingPrerequisites.check(appContext)
         if (!prerequisites.allSatisfied) throw TrackingPrerequisiteException(prerequisites)
 
@@ -125,7 +126,7 @@ class TrackingRepository private constructor(
             }
             throw TrackingStateException(error.message ?: "Unable to start foreground recording")
         }
-        return snapshotFor(session)
+        snapshotFor(session)
     }
 
     suspend fun pause(): TrackingSnapshot = transition(

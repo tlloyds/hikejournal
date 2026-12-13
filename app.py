@@ -93,6 +93,7 @@ from hike_journal.services.inat import (
     InatRequestError,
     InatRateLimitError,
     build_observation_sync_candidate,
+    group_posted_observations_by_remote_id,
     build_oauth_authorize_url,
     exchange_oauth_code,
     normalize_access_token,
@@ -1705,11 +1706,7 @@ def run_species_log_inat_sync(inat_client: InatClient, posted_observations: list
         st.session_state.inat_sync_error = str(exc)
         return
 
-    observations_by_inat_id = {
-        str(observation.get("inat_observation_id")): observation
-        for observation in posted_observations
-        if observation.get("inat_observation_id")
-    }
+    observations_by_inat_id = group_posted_observations_by_remote_id(posted_observations)
     progress = st.progress(0, text="Checking iNaturalist IDs...")
     total = len(observations_by_inat_id)
     checked = 0
@@ -1720,13 +1717,23 @@ def run_species_log_inat_sync(inat_client: InatClient, posted_observations: list
             remote_by_id = {str(remote.get("id")): remote for remote in remote_observations if remote.get("id") is not None}
             for inat_id in batch_ids:
                 checked += 1
-                local_observation = observations_by_inat_id[inat_id]
                 remote_observation = remote_by_id.get(str(inat_id))
                 if remote_observation:
-                    candidate = build_observation_sync_candidate(local_observation, remote_observation)
-                    if candidate and candidate.get("observation_id"):
-                        candidates[str(candidate["observation_id"])] = candidate
-                        st.session_state.inat_sync_candidates = dict(candidates)
+                    linked_locals = observations_by_inat_id[inat_id]
+                    linked_photos = [
+                        {
+                            "photo_id": str(local.get("photo_id") or ""),
+                            "observation_id": str(local.get("id") or ""),
+                        }
+                        for local in linked_locals
+                        if local.get("id")
+                    ]
+                    for local_observation in linked_locals:
+                        candidate = build_observation_sync_candidate(local_observation, remote_observation)
+                        if candidate and candidate.get("observation_id"):
+                            candidate["grouped_local_records"] = linked_photos
+                            candidates[str(candidate["observation_id"])] = candidate
+                            st.session_state.inat_sync_candidates = dict(candidates)
                 progress.progress(checked / max(total, 1), text=f"Checked {checked} of {total} iNaturalist records")
     except (InatConfigurationError, InatAuthError, InatRequestError) as exc:
         st.session_state.inat_sync_error = f"iNaturalist sync stopped after {checked} of {total} records: {exc}"

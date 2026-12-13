@@ -182,6 +182,7 @@ fun SightingsMapScreen(
     onMapViewportChanged: (west: Double, south: Double, east: Double, north: Double, zoom: Double) -> Unit,
     onOpenHike: (String) -> Unit,
     onOpenPhoto: (Sighting) -> Unit,
+    onOpenMyCoverage: (() -> Unit)?,
 ) {
     var selected by remember { mutableStateOf<Sighting?>(null) }
     LaunchedEffect(sightings) {
@@ -247,6 +248,9 @@ fun SightingsMapScreen(
                 }
                 IconButton(onClick = { packsOpen = true }) {
                     Icon(Icons.Rounded.Download, "Offline map packs", tint = Paper)
+                }
+                IconButton(onClick = { onOpenMyCoverage?.invoke() }, enabled = onOpenMyCoverage != null) {
+                    Icon(Icons.Rounded.Route, "My coverage", tint = Paper)
                 }
                 IconButton(onClick = onRefresh, enabled = !loading) {
                     if (loading) CircularProgressIndicator(Modifier.size(20.dp), color = Paper, strokeWidth = 2.dp)

@@ -417,6 +417,9 @@ private struct PlaceProfileView: View {
     @State private var riverDays = 7
     @State private var showingBriefing = false
     @State private var showingPaywall = false
+    @State private var showingBotanicalAtlas = false
+    @State private var showingPersonalCoverage = false
+    @State private var coverageHikeID = ""
 
     init(model: AppModel, target: PlaceTarget) {
         self.model = model
@@ -471,6 +474,12 @@ private struct PlaceProfileView: View {
                 storefront: model.storefront,
                 privacyURL: model.configuration.webBaseURL?.appendingPathComponent("privacy")
             )
+        }
+        .sheet(isPresented: $showingBotanicalAtlas) {
+            BotanicalAtlasView(journal: model.journal, placeID: target.id, placeName: profile?.name ?? target.name)
+        }
+        .sheet(isPresented: $showingPersonalCoverage) {
+            PersonalCoverageView(journal: model.journal, hikeID: coverageHikeID, placeName: profile?.name ?? target.name)
         }
         .alert("Place profile unavailable", isPresented: Binding(
             get: { errorMessage != nil && profile != nil },
@@ -551,6 +560,27 @@ private struct PlaceProfileView: View {
                 }
 
                 if profile.outingCount > 0 {
+                    PlaceSection(title: "Your botanical atlas") {
+                        Text("Explore the 100 m record grid, seasonal evidence, and plants documented together here.")
+                            .font(HikeJournalTheme.body())
+                            .foregroundStyle(HikeJournalTheme.inkMuted)
+                        Button("Open botanical atlas", systemImage: "leaf") { showingBotanicalAtlas = true }
+                            .font(HikeJournalTheme.label(15, relativeTo: .headline))
+                            .foregroundStyle(HikeJournalTheme.moss)
+                    }
+                    if let latestVisit = profile.visits.first {
+                        PlaceSection(title: "New ground in your journal") {
+                            Text("Compare the route from \(latestVisit.title) with earlier recorded walks nearby.")
+                                .font(HikeJournalTheme.body())
+                                .foregroundStyle(HikeJournalTheme.inkMuted)
+                            Button("View personal coverage", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
+                                coverageHikeID = latestVisit.hikeId
+                                showingPersonalCoverage = true
+                            }
+                            .font(HikeJournalTheme.label(15, relativeTo: .headline))
+                            .foregroundStyle(HikeJournalTheme.moss)
+                        }
+                    }
                     PlaceHistorySummary(profile: profile)
                     PlaceSeasonalSection(history: profile.seasonalHistory)
                     PlaceLifeSection(model: model, groups: profile.taxonGroups)
@@ -1293,6 +1323,60 @@ private struct FieldBriefingView: View {
                 }
                 .padding(22)
 
+                if !briefing.researchQuestions.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("YOUR OPEN FIELD QUESTIONS")
+                            .font(HikeJournalTheme.label(11))
+                            .tracking(1)
+                            .foregroundStyle(HikeJournalTheme.trailText)
+                        Text("Bring these observations back outside")
+                            .font(HikeJournalTheme.display(27, relativeTo: .title2))
+                            .foregroundStyle(HikeJournalTheme.ink)
+                        ForEach(briefing.researchQuestions) { question in
+                            VStack(alignment: .leading, spacing: 10) {
+                                if !question.anchorPhotoThumbnailURL.isEmpty {
+                                    JournalRemoteImage(urlString: question.anchorPhotoThumbnailURL, fallback: "leaf")
+                                        .frame(height: 165)
+                                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                                }
+                                Text(question.question)
+                                    .font(HikeJournalTheme.label(16, relativeTo: .headline))
+                                    .foregroundStyle(HikeJournalTheme.ink)
+                                if !question.tentativeName.isEmpty {
+                                    Text(question.tentativeName)
+                                        .font(HikeJournalTheme.body(13))
+                                        .foregroundStyle(HikeJournalTheme.trailText)
+                                }
+                                if !question.evidence.isEmpty {
+                                    Text(question.evidence)
+                                        .font(HikeJournalTheme.body(13))
+                                        .foregroundStyle(HikeJournalTheme.inkMuted)
+                                }
+                                Text(question.status == "snoozed" ? "Snoozed · reopen to bring this back." : "A private question linked to your journal records here.")
+                                    .font(HikeJournalTheme.body(12))
+                                    .foregroundStyle(HikeJournalTheme.inkMuted)
+                                HStack(spacing: 16) {
+                                    if question.status == "snoozed" {
+                                        Button("Reopen") { updateQuestion(question.id, action: "reopen") }
+                                    } else {
+                                        Button("Snooze") {
+                                            let until = Calendar.current.date(byAdding: .day, value: 14, to: .now) ?? .now
+                                            updateQuestion(question.id, action: "snooze", until: JournalDate.api(until))
+                                        }
+                                        Button("Resolve") { updateQuestion(question.id, action: "resolve") }
+                                    }
+                                    Button("Dismiss", role: .destructive) { updateQuestion(question.id, action: "dismiss") }
+                                }
+                                .font(HikeJournalTheme.label(13))
+                                Divider().overlay(HikeJournalTheme.line)
+                            }
+                            .padding(.top, 8)
+                        }
+                    }
+                    .padding(.horizontal, 22)
+                    .padding(.bottom, 14)
+                }
+
                 ForEach(Array(visibleSections(briefing).enumerated()), id: \.offset) { _, section in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(section.title)
@@ -1378,6 +1462,13 @@ private struct FieldBriefingView: View {
             return
         } catch {
             errorMessage = (error as? LocalizedError)?.errorDescription ?? "Today's briefing is unavailable."
+        }
+    }
+
+    private func updateQuestion(_ id: String, action: String, until: String? = nil) {
+        Task {
+            await model.journal.updateResearchQuestion(id: id, action: action, snoozedUntil: until)
+            await load(force: true)
         }
     }
 

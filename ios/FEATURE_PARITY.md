@@ -1,5 +1,8 @@
 # HikeJournal iOS feature parity
 
+> Current follow-ups and the release evidence boundary are tracked in
+> [the active roadmap](../docs/roadmaps/CURRENT_STATUS.md).
+>
 > Historical implementation ledger. For the October 2026 Android baseline,
 > confirmed iOS gaps, fresh verification failures, and paid store launch work,
 > use the [October 12 parity audit](../docs/ANDROID_IOS_RELEASE_PARITY_AUDIT_2026-10-12.md)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from io import BytesIO
 
 import pytest
 
@@ -115,3 +116,31 @@ def test_thumbnail_path_is_kept_separate_from_the_original() -> None:
     assert StorageService.thumbnail_path("hikes/hike-1/photo.jpg") == (
         "hikes/hike-1/thumbs/photo.jpg"
     )
+
+
+def test_r2_download_streams_into_a_caller_owned_binary_file() -> None:
+    class Body:
+        def __init__(self):
+            self.chunks = iter([b"abc", b"def", b""])
+            self.closed = False
+
+        def read(self, _size):
+            return next(self.chunks)
+
+        def close(self):
+            self.closed = True
+
+    body = Body()
+    calls = []
+
+    class R2Client:
+        def get_object(self, **kwargs):
+            calls.append(kwargs)
+            return {"Body": body}
+
+    output = BytesIO()
+    service = _service(backend="r2", r2_client=R2Client())
+    assert service.download_to_stream("/hikes/hike-1/photo.jpg", output, chunk_size=3) == 6
+    assert output.getvalue() == b"abcdef"
+    assert body.closed
+    assert calls == [{"Bucket": "journal-r2", "Key": "hikes/hike-1/photo.jpg"}]

@@ -302,6 +302,52 @@ data class SpeciesRecord(
     val assignmentTaxa: List<SpeciesAssignmentTaxon> = emptyList(),
 )
 
+data class InatUpdateLocal(
+    val taxonId: Long?,
+    val commonName: String,
+    val scientificName: String,
+    val rank: String,
+    val updatedAt: String,
+)
+
+data class InatUpdateTaxon(
+    val taxonId: Long,
+    val commonName: String,
+    val scientificName: String,
+    val rank: String,
+    val communityTaxonId: Long?,
+    val qualityGrade: String,
+    val observationUpdatedAt: String,
+    val uri: String,
+)
+
+data class InatGroupedPhoto(val photoId: String, val photoUrl: String)
+
+data class InatUpdateItem(
+    val observationId: String,
+    val inatObservationId: Long,
+    val state: String,
+    val changeKind: String,
+    val photoId: String,
+    val photoUrl: String,
+    val outingTitle: String,
+    val outingDate: String,
+    val local: InatUpdateLocal,
+    val inat: InatUpdateTaxon?,
+    val groupedPhotoIds: List<String>,
+    val groupedPhotos: List<InatGroupedPhoto>,
+)
+
+data class InatUpdateJob(
+    val id: String,
+    val status: String,
+    val checkedCount: Int,
+    val totalCount: Int,
+    val lastSuccessfulCheckAt: String?,
+    val error: String?,
+    val results: List<InatUpdateItem>,
+)
+
 data class PlaceVisit(
     val hikeId: String,
     val title: String,
@@ -383,6 +429,323 @@ data class HikeComparison(
     val weatherA: WeatherSnapshot?,
     val weatherB: WeatherSnapshot?,
     val guidance: String,
+    val routeOverlap: RouteOverlap? = null,
+)
+
+data class SecondLookPhoto(
+    val id: String,
+    val hikeId: String?,
+    val takenAt: String?,
+    val caption: String,
+    val url: String,
+    val thumbnailUrl: String,
+)
+
+data class SecondLookObservation(
+    val id: String,
+    val photoId: String,
+    val commonName: String,
+    val scientificName: String,
+    val rank: String,
+    val status: String,
+    val updatedAt: String?,
+    val photo: SecondLookPhoto?,
+)
+
+data class SecondLookCandidate(
+    val id: String,
+    val formerTaxonId: Long?,
+    val formerName: String,
+    val formerRank: String,
+    val matchReason: String,
+    val relatedRevision: String?,
+    val changed: SecondLookObservation,
+    val related: SecondLookObservation,
+)
+
+data class ResearchQuestionPhoto(val role: String, val photo: SecondLookPhoto)
+
+data class ResearchQuestion(
+    val id: String,
+    val question: String,
+    val status: String,
+    val tentativeName: String,
+    val evidence: String,
+    val revisitOn: String?,
+    val anchorPhoto: SecondLookPhoto?,
+    val photos: List<ResearchQuestionPhoto>,
+)
+
+data class SecondLookSnapshot(
+    val candidates: List<SecondLookCandidate> = emptyList(),
+    val questions: List<ResearchQuestion> = emptyList(),
+)
+
+data class SecondLookDecision(
+    val candidateId: String,
+    val operationId: String,
+    val expectedRevision: String?,
+    val decision: String,
+    val question: String = "",
+)
+
+data class BlindSpotPhoto(
+    val id: String,
+    val url: String,
+    val thumbnailUrl: String,
+    val checked: Boolean,
+    val viewTags: List<String>,
+)
+
+data class BlindSpotSuggestion(
+    val subjectKey: String,
+    val gapType: String,
+    val title: String,
+    val reason: String,
+    val nextAction: String,
+    val photoCount: Int,
+    val visitCount: Int,
+    val photos: List<BlindSpotPhoto>,
+)
+
+data class BlindSpotsSnapshot(
+    val suggestions: List<BlindSpotSuggestion> = emptyList(),
+    val guidance: String = "",
+)
+
+data class TrailMedalUnlock(
+    val earnedAt: String?,
+    val datePrecision: String,
+    val evidenceType: String,
+    val sourceHikeId: String?,
+)
+
+data class TrailMedalHistoryRecord(
+    val badgeId: String,
+    val title: String,
+    val requirement: String,
+    val eligibleNow: Boolean,
+    val firstUnlock: TrailMedalUnlock?,
+)
+
+data class TrailMedalHistory(val medals: List<TrailMedalHistoryRecord>)
+
+data class YearbookPhoto(
+    val photoId: String,
+    val date: String,
+    val commonName: String,
+    val scientificName: String,
+    val caption: String,
+    val url: String,
+)
+
+data class YearbookRecord(
+    val id: String,
+    val title: String,
+    val commonName: String,
+    val scientificName: String,
+    val date: String,
+    val hikeId: String?,
+    val photoId: String?,
+    val firstType: String,
+    val placeName: String,
+    val previousRecordDate: String?,
+    val gapDays: Int?,
+)
+
+data class YearbookOuting(
+    val id: String,
+    val title: String,
+    val date: String,
+    val distanceMiles: Double,
+    val durationSeconds: Long,
+    val locationName: String,
+    val isArchived: Boolean,
+)
+
+data class YearbookMonthSummary(
+    val year: Int,
+    val month: Int,
+    val outingCount: Int,
+    val miles: Double,
+    val speciesCount: Int,
+    val photoCount: Int,
+)
+
+data class YearbookSummary(
+    val outingCount: Int,
+    val miles: Double,
+    val activeSeconds: Long,
+    val placeCount: Int,
+    val speciesCount: Int,
+    val photoCount: Int,
+    val everydaySpeciesCount: Int,
+    val undatedConfirmedCount: Int,
+    val places: List<Pair<String, Int>>,
+)
+
+data class YearbookSnapshot(
+    val periodType: String,
+    val periodStart: String,
+    val periodEndExclusive: String,
+    val label: String,
+    val timeZone: String,
+    val isComplete: Boolean,
+    val summary: YearbookSummary,
+    val outings: List<YearbookOuting>,
+    val coverPhotoId: String?,
+    val coverNote: String,
+    val hiddenPhotoIds: List<String>,
+    val photos: List<YearbookPhoto>,
+    val hiddenPhotos: List<YearbookPhoto>,
+    val firstRecords: List<YearbookRecord>,
+    val firstAtPlace: List<YearbookRecord>,
+    val firstThisYear: List<YearbookRecord>,
+    val rediscoveries: List<YearbookRecord>,
+    val phenophaseCounts: Map<String, Int>,
+    val seasonSpecies: List<YearbookRecord>,
+    val milestones: List<YearbookRecord>,
+    val openQuestions: List<YearbookRecord>,
+    val monthlySequence: List<YearbookMonthSummary>,
+    val guidance: String,
+)
+
+data class RouteOverlapSegment(
+    val id: String,
+    val route: String,
+    val state: String,
+    val distanceMeters: Double,
+    val coordinates: List<RoutePoint>,
+    val nearbyPhotos: List<RouteOverlapPhoto> = emptyList(),
+)
+
+data class RouteOverlapPhoto(
+    val id: String,
+    val url: String,
+    val caption: String,
+    val takenAt: String?,
+    val speciesNames: List<String>,
+    val distanceMeters: Double,
+)
+
+data class RouteOverlap(
+    val reliable: Boolean,
+    val status: String,
+    val headlinePercent: Double?,
+    val routeALengthMeters: Double,
+    val routeAMatchedMeters: Double,
+    val routeAPercent: Double?,
+    val routeBLengthMeters: Double,
+    val routeBMatchedMeters: Double,
+    val routeBPercent: Double?,
+    val segments: List<RouteOverlapSegment>,
+    val guidance: String,
+)
+
+data class PersonalCoverageSegment(
+    val id: String,
+    val state: String,
+    val distanceMeters: Double,
+    val coordinates: List<RoutePoint>,
+)
+
+data class PersonalCoverage(
+    val hikeId: String,
+    val status: String,
+    val reliable: Boolean,
+    val firstVisitUncertain: Boolean,
+    val newGroundMiles: Double,
+    val currentTraveledMiles: Double,
+    val uniqueRecordedMilesNearby: Double,
+    val traveledMilesNearby: Double,
+    val nearbyPriorRouteCount: Int,
+    val mappedTrailGapAvailable: Boolean,
+    val guidance: String,
+    val segments: List<PersonalCoverageSegment>,
+)
+
+data class BotanicalAtlasPhoto(
+    val id: String,
+    val url: String,
+    val caption: String,
+    val takenAt: String?,
+    val hikeId: String?,
+)
+
+data class BotanicalAtlasSpecies(
+    val speciesKey: String,
+    val taxonId: Long?,
+    val commonName: String,
+    val scientificName: String,
+    val firstDate: String?,
+    val latestDate: String?,
+    val months: List<Int>,
+    val phenophases: List<String>,
+    val visitCount: Int,
+    val photos: List<BotanicalAtlasPhoto>,
+    val uncertainPhotos: List<BotanicalAtlasPhoto>,
+    val ecologyLabel: String = "unknown",
+    val ecologyRegionCode: String = "",
+    val ecologyPlaceName: String = "",
+    val ecologySource: String = "",
+    val ecologySourceUrl: String = "",
+)
+
+data class BotanicalAtlasCooccurrence(
+    val speciesKeys: List<String>,
+    val jointVisitCount: Int,
+)
+
+data class BotanicalAtlasCell(
+    val cellId: String,
+    val gridX: Int,
+    val gridY: Int,
+    val centerLatitude: Double,
+    val centerLongitude: Double,
+    val speciesCount: Int,
+    val visitCount: Int,
+    val everydayCount: Int,
+    val uncertainCount: Int,
+    val routeMeters: Double,
+    val species: List<BotanicalAtlasSpecies>,
+    val cooccurrences: List<BotanicalAtlasCooccurrence>,
+)
+
+data class BotanicalAtlasUnlocatedEvidence(
+    val speciesKey: String,
+    val commonName: String,
+    val scientificName: String,
+    val date: String?,
+    val placeName: String,
+    val photo: BotanicalAtlasPhoto?,
+)
+
+data class BotanicalAtlasPlaceSummary(
+    val id: String,
+    val name: String,
+    val photoObservationCount: Int,
+    val speciesCount: Int,
+    val visitCount: Int,
+)
+
+data class BotanicalAtlasSnapshot(
+    val year: Int?,
+    val month: Int?,
+    val taxonId: Long?,
+    val phenophase: String?,
+    val offset: Int,
+    val limit: Int,
+    val gridMeters: Double,
+    val totalCellCount: Int,
+    val assignedPhotoObservations: Int,
+    val uncertainPhotoObservations: Int,
+    val unlocatedPhotoObservations: Int,
+    val routeCoverageComplete: Boolean,
+    val cells: List<BotanicalAtlasCell>,
+    val unlocatedEvidence: List<BotanicalAtlasUnlocatedEvidence>,
+    val placesWithoutCoordinates: List<BotanicalAtlasPlaceSummary>,
+    val guidance: String,
+    val ecologyStatus: String?,
 )
 
 data class BriefingItem(
@@ -434,6 +797,17 @@ fun BriefingItem.toDiscoveryTaxon(): DiscoveryTaxon = DiscoveryTaxon(
 
 data class BriefingSection(val title: String, val items: List<BriefingItem>)
 
+data class BriefingResearchQuestion(
+    val id: String,
+    val question: String,
+    val status: String,
+    val tentativeName: String,
+    val evidence: String,
+    val revisitOn: String?,
+    val anchorPhotoUrl: String,
+    val anchorPhotoThumbnailUrl: String,
+)
+
 data class FieldBriefing(
     val areaId: String,
     val areaName: String,
@@ -443,6 +817,7 @@ data class FieldBriefing(
     val targetDate: String,
     val periodLabel: String,
     val sections: List<BriefingSection>,
+    val researchQuestions: List<BriefingResearchQuestion> = emptyList(),
     val guidance: String,
 )
 
@@ -1456,6 +1831,191 @@ private fun parseComparisonSpecies(items: JSONArray): List<ComparisonSpecies> =
         )
     }
 
+private fun parseRouteOverlap(item: JSONObject?): RouteOverlap? {
+    item ?: return null
+    val routeA = item.optJSONObject("route_a") ?: JSONObject()
+    val routeB = item.optJSONObject("route_b") ?: JSONObject()
+    val segmentArray = item.optJSONArray("segments") ?: JSONArray()
+    fun parseSectionPhoto(photo: JSONObject): RouteOverlapPhoto {
+        val species = photo.optJSONArray("species_names") ?: JSONArray()
+        return RouteOverlapPhoto(
+            id = photo.optString("id"),
+            url = photo.optString("url"),
+            caption = photo.optString("caption"),
+            takenAt = photo.optNullableString("taken_at"),
+            speciesNames = List(species.length()) { species.optString(it) }.filter(String::isNotBlank),
+            distanceMeters = photo.optDouble("distance_meters"),
+        )
+    }
+    return RouteOverlap(
+        reliable = item.optBoolean("reliable"),
+        status = item.optString("status"),
+        headlinePercent = item.optNullableDouble("headline_percent"),
+        routeALengthMeters = routeA.optDouble("length_meters"),
+        routeAMatchedMeters = routeA.optDouble("matched_meters"),
+        routeAPercent = routeA.optNullableDouble("percent"),
+        routeBLengthMeters = routeB.optDouble("length_meters"),
+        routeBMatchedMeters = routeB.optDouble("matched_meters"),
+        routeBPercent = routeB.optNullableDouble("percent"),
+        segments = List(segmentArray.length()) { index ->
+            val segment = segmentArray.getJSONObject(index)
+            val coordinates = segment.optJSONArray("coordinates") ?: JSONArray()
+            val photos = segment.optJSONArray("nearby_photos") ?: JSONArray()
+            RouteOverlapSegment(
+                id = segment.optString("id", "section-$index"),
+                route = segment.optString("route"),
+                state = segment.optString("state"),
+                distanceMeters = segment.optDouble("distance_meters"),
+                coordinates = List(coordinates.length()) { pointIndex ->
+                    val point = coordinates.getJSONObject(pointIndex)
+                    RoutePoint(point.optDouble("lat"), point.optDouble("lng"))
+                },
+                nearbyPhotos = List(photos.length()) { photoIndex -> parseSectionPhoto(photos.getJSONObject(photoIndex)) },
+            )
+        },
+        guidance = item.optString("guidance"),
+    )
+}
+
+private fun parseAtlasPhoto(item: JSONObject?): BotanicalAtlasPhoto? {
+    item ?: return null
+    val id = item.optString("id")
+    if (id.isBlank()) return null
+    return BotanicalAtlasPhoto(
+        id = id,
+        url = item.optString("url"),
+        caption = item.optString("caption"),
+        takenAt = item.optNullableString("taken_at"),
+        hikeId = item.optNullableString("hike_id"),
+    )
+}
+
+fun parseBotanicalAtlas(json: String): BotanicalAtlasSnapshot {
+    val root = JSONObject(json)
+    val filters = root.optJSONObject("filters") ?: JSONObject()
+    val cells = root.optJSONArray("cells") ?: JSONArray()
+    val unlocated = root.optJSONArray("unlocated_evidence") ?: JSONArray()
+    val places = root.optJSONArray("places_without_coordinates") ?: JSONArray()
+    return BotanicalAtlasSnapshot(
+        year = filters.optNullableInt("year"),
+        month = filters.optNullableInt("month"),
+        taxonId = filters.optNullableLong("taxon_id"),
+        phenophase = filters.optNullableString("phenophase"),
+        ecologyStatus = filters.optNullableString("ecology_status"),
+        offset = root.optInt("offset"),
+        limit = root.optInt("limit", 100),
+        gridMeters = root.optDouble("grid_meters", 100.0),
+        totalCellCount = root.optInt("total_cell_count"),
+        assignedPhotoObservations = root.optInt("assigned_photo_observations"),
+        uncertainPhotoObservations = root.optInt("uncertain_photo_observations"),
+        unlocatedPhotoObservations = root.optInt("unlocated_photo_observations"),
+        routeCoverageComplete = root.optBoolean("route_coverage_complete", true),
+        cells = List(cells.length()) { index ->
+            val cell = cells.getJSONObject(index)
+            val species = cell.optJSONArray("species") ?: JSONArray()
+            val pairs = cell.optJSONArray("cooccurrences") ?: JSONArray()
+            BotanicalAtlasCell(
+                cellId = cell.optString("cell_id"),
+                gridX = cell.optInt("grid_x"),
+                gridY = cell.optInt("grid_y"),
+                centerLatitude = cell.optDouble("center_lat"),
+                centerLongitude = cell.optDouble("center_lng"),
+                speciesCount = cell.optInt("species_count"),
+                visitCount = cell.optInt("visit_count"),
+                everydayCount = cell.optInt("everyday_count"),
+                uncertainCount = cell.optInt("uncertain_count"),
+                routeMeters = cell.optDouble("route_meters"),
+                species = List(species.length()) { speciesIndex ->
+                    val item = species.getJSONObject(speciesIndex)
+                    val months = item.optJSONArray("months") ?: JSONArray()
+                    val phases = item.optJSONArray("phenophases") ?: JSONArray()
+                    val photos = item.optJSONArray("photos") ?: JSONArray()
+                    val uncertainPhotos = item.optJSONArray("uncertain_photos") ?: JSONArray()
+                    BotanicalAtlasSpecies(
+                        speciesKey = item.optString("species_key"),
+                        taxonId = item.optNullableLong("taxon_id"),
+                        commonName = item.optString("common_name", "Unknown species"),
+                        scientificName = item.optString("scientific_name"),
+                        firstDate = item.optNullableString("first_date"),
+                        latestDate = item.optNullableString("latest_date"),
+                        months = List(months.length()) { monthIndex -> months.optInt(monthIndex) },
+                        phenophases = List(phases.length()) { phaseIndex -> phases.optString(phaseIndex) }.filter(String::isNotBlank),
+                        visitCount = item.optInt("visit_count"),
+                        photos = List(photos.length()) { photoIndex -> parseAtlasPhoto(photos.optJSONObject(photoIndex)) }.filterNotNull(),
+                        uncertainPhotos = List(uncertainPhotos.length()) { photoIndex -> parseAtlasPhoto(uncertainPhotos.optJSONObject(photoIndex)) }.filterNotNull(),
+                        ecologyLabel = item.optString("ecology_label", "unknown"),
+                        ecologyRegionCode = item.optString("ecology_region_code"),
+                        ecologyPlaceName = item.optString("ecology_place_name"),
+                        ecologySource = item.optString("ecology_source"),
+                        ecologySourceUrl = item.optString("ecology_source_url"),
+                    )
+                },
+                cooccurrences = List(pairs.length()) { pairIndex ->
+                    val item = pairs.getJSONObject(pairIndex)
+                    val keys = item.optJSONArray("species_keys") ?: JSONArray()
+                    BotanicalAtlasCooccurrence(
+                        speciesKeys = List(keys.length()) { keyIndex -> keys.optString(keyIndex) },
+                        jointVisitCount = item.optInt("joint_visit_count"),
+                    )
+                },
+            )
+        },
+        unlocatedEvidence = List(unlocated.length()) { index ->
+            val item = unlocated.getJSONObject(index)
+            BotanicalAtlasUnlocatedEvidence(
+                speciesKey = item.optString("species_key"),
+                commonName = item.optString("common_name", "Unknown species"),
+                scientificName = item.optString("scientific_name"),
+                date = item.optNullableString("date"),
+                placeName = item.optString("place_name"),
+                photo = parseAtlasPhoto(item.optJSONObject("photo")),
+            )
+        },
+        placesWithoutCoordinates = List(places.length()) { index ->
+            val item = places.getJSONObject(index)
+            BotanicalAtlasPlaceSummary(
+                id = item.optString("id"),
+                name = item.optString("name"),
+                photoObservationCount = item.optInt("photo_observation_count"),
+                speciesCount = item.optInt("species_count"),
+                visitCount = item.optInt("visit_count"),
+            )
+        },
+        guidance = root.optString("guidance"),
+    )
+}
+
+fun parsePersonalCoverage(json: String): PersonalCoverage {
+    val root = JSONObject(json)
+    val segments = root.optJSONArray("segments") ?: JSONArray()
+    return PersonalCoverage(
+        hikeId = root.optString("hike_id"),
+        status = root.optString("status"),
+        reliable = root.optBoolean("reliable"),
+        firstVisitUncertain = root.optBoolean("first_visit_uncertain"),
+        newGroundMiles = root.optDouble("new_ground_miles"),
+        currentTraveledMiles = root.optDouble("current_traveled_miles"),
+        uniqueRecordedMilesNearby = root.optDouble("unique_recorded_miles_nearby"),
+        traveledMilesNearby = root.optDouble("traveled_miles_nearby"),
+        nearbyPriorRouteCount = root.optInt("nearby_prior_route_count"),
+        mappedTrailGapAvailable = root.optBoolean("mapped_trail_gap_available"),
+        guidance = root.optString("guidance"),
+        segments = List(segments.length()) { index ->
+            val item = segments.getJSONObject(index)
+            val coordinates = item.optJSONArray("coordinates") ?: JSONArray()
+            PersonalCoverageSegment(
+                id = item.optString("id", "coverage:$index"),
+                state = item.optString("state"),
+                distanceMeters = item.optDouble("distance_meters"),
+                coordinates = List(coordinates.length()) { pointIndex ->
+                    val point = coordinates.getJSONObject(pointIndex)
+                    RoutePoint(point.optDouble("lat"), point.optDouble("lng"))
+                },
+            )
+        },
+    )
+}
+
 fun parseHikeComparison(json: String): HikeComparison {
     val root = JSONObject(json)
     val species = root.optJSONObject("species") ?: JSONObject()
@@ -1469,6 +2029,290 @@ fun parseHikeComparison(json: String): HikeComparison {
         weatherA = parseWeatherSnapshot(weather.optJSONObject("hike_a")),
         weatherB = parseWeatherSnapshot(weather.optJSONObject("hike_b")),
         guidance = root.optString("guidance"),
+        routeOverlap = parseRouteOverlap(root.optJSONObject("route_overlap")),
+    )
+}
+
+private fun parseSecondLookPhoto(item: JSONObject?): SecondLookPhoto? {
+    item ?: return null
+    return SecondLookPhoto(
+        id = item.optString("id"),
+        hikeId = item.optNullableString("hike_id"),
+        takenAt = item.optNullableString("taken_at"),
+        caption = item.optString("caption"),
+        url = item.optString("url"),
+        thumbnailUrl = item.optString("thumbnail_url"),
+    )
+}
+
+private fun parseSecondLookObservation(item: JSONObject): SecondLookObservation {
+    return SecondLookObservation(
+        id = item.optString("id"),
+        photoId = item.optString("photo_id"),
+        commonName = item.optString("common_name", "Unknown species"),
+        scientificName = item.optString("scientific_name"),
+        rank = item.optString("rank"),
+        status = item.optString("status"),
+        updatedAt = item.optNullableString("updated_at"),
+        photo = parseSecondLookPhoto(item.optJSONObject("photo")),
+    )
+}
+
+fun parseSecondLookSnapshot(json: String): SecondLookSnapshot {
+    val root = JSONObject(json)
+    val candidateRows = root.optJSONArray("candidates") ?: JSONArray()
+    val questionRows = root.optJSONArray("questions") ?: JSONArray()
+    val candidates = buildList {
+        repeat(candidateRows.length()) { index ->
+            val item = candidateRows.optJSONObject(index) ?: return@repeat
+            val changed = item.optJSONObject("changed") ?: return@repeat
+            val related = item.optJSONObject("related") ?: return@repeat
+            add(SecondLookCandidate(
+                id = item.optString("id"),
+                formerTaxonId = item.optNullableLong("former_taxon_id"),
+                formerName = item.optString("former_name"),
+                formerRank = item.optString("former_rank"),
+                matchReason = item.optString("match_reason"),
+                relatedRevision = item.optNullableString("related_revision"),
+                changed = parseSecondLookObservation(changed),
+                related = parseSecondLookObservation(related),
+            ))
+        }
+    }
+    val questions = buildList {
+        repeat(questionRows.length()) { index ->
+            val item = questionRows.optJSONObject(index) ?: return@repeat
+            val photos = item.optJSONArray("photos") ?: JSONArray()
+            add(ResearchQuestion(
+                id = item.optString("id"),
+                question = item.optString("question"),
+                status = item.optString("status"),
+                tentativeName = item.optString("tentative_name"),
+                evidence = item.optString("evidence"),
+                revisitOn = item.optNullableString("revisit_on"),
+                anchorPhoto = parseSecondLookPhoto(item.optJSONObject("anchor_photo")),
+                photos = buildList {
+                    repeat(photos.length()) { photoIndex ->
+                        val link = photos.optJSONObject(photoIndex) ?: return@repeat
+                        parseSecondLookPhoto(link.optJSONObject("photo"))?.let { add(ResearchQuestionPhoto(link.optString("role"), it)) }
+                    }
+                },
+            ))
+        }
+    }
+    return SecondLookSnapshot(candidates, questions)
+}
+
+fun parseBlindSpotsSnapshot(json: String): BlindSpotsSnapshot {
+    val root = JSONObject(json)
+    val rows = root.optJSONArray("suggestions") ?: JSONArray()
+    val suggestions = buildList {
+        repeat(rows.length()) { index ->
+            val item = rows.optJSONObject(index) ?: return@repeat
+            val photos = item.optJSONArray("photos") ?: JSONArray()
+            val parsedPhotos = buildList {
+                repeat(photos.length()) { photoIndex ->
+                    val photo = photos.optJSONObject(photoIndex) ?: return@repeat
+                    val tags = photo.optJSONArray("view_tags") ?: JSONArray()
+                    add(BlindSpotPhoto(
+                        id = photo.optString("id"),
+                        url = photo.optString("url"),
+                        thumbnailUrl = photo.optString("thumbnail_url"),
+                        checked = photo.optBoolean("checked"),
+                        viewTags = List(tags.length()) { tagIndex -> tags.optString(tagIndex) },
+                    ))
+                }
+            }
+            add(BlindSpotSuggestion(
+                subjectKey = item.optString("subject_key"),
+                gapType = item.optString("gap_type"),
+                title = item.optString("title"),
+                reason = item.optString("reason"),
+                nextAction = item.optString("next_action"),
+                photoCount = item.optInt("photo_count"),
+                visitCount = item.optInt("visit_count"),
+                photos = parsedPhotos,
+            ))
+        }
+    }
+    return BlindSpotsSnapshot(suggestions, root.optString("guidance"))
+}
+
+fun parseTrailMedalHistory(json: String): TrailMedalHistory {
+    val root = JSONObject(json)
+    val rows = root.optJSONArray("medals") ?: JSONArray()
+    val medals = buildList {
+        repeat(rows.length()) { index ->
+            val item = rows.optJSONObject(index) ?: return@repeat
+            val unlock = item.optJSONObject("first_unlock")
+            add(TrailMedalHistoryRecord(
+                badgeId = item.optString("badge_id"),
+                title = item.optString("title"),
+                requirement = item.optString("requirement"),
+                eligibleNow = item.optBoolean("eligible_now"),
+                firstUnlock = unlock?.let {
+                    TrailMedalUnlock(
+                        earnedAt = it.optNullableString("earned_at"),
+                        datePrecision = it.optString("date_precision", "unknown"),
+                        evidenceType = it.optString("evidence_type"),
+                        sourceHikeId = it.optNullableString("source_hike_id"),
+                    )
+                },
+            ))
+        }
+    }
+    return TrailMedalHistory(medals)
+}
+
+fun parseYearbookSnapshot(json: String): YearbookSnapshot {
+    val root = JSONObject(json)
+    val period = root.optJSONObject("period") ?: JSONObject()
+    val summary = root.optJSONObject("summary") ?: JSONObject()
+    val cover = root.optJSONObject("cover") ?: JSONObject()
+    val season = root.optJSONObject("season") ?: JSONObject()
+    fun parsePhotos(key: String): List<YearbookPhoto> {
+        val rows = root.optJSONArray(key) ?: JSONArray()
+        return buildList {
+        repeat(rows.length()) { index ->
+            val item = rows.optJSONObject(index) ?: return@repeat
+            val photo = YearbookPhoto(
+                photoId = item.optString("photo_id"),
+                date = item.optString("date"),
+                commonName = item.optString("common_name"),
+                scientificName = item.optString("scientific_name"),
+                caption = item.optString("caption"),
+                url = item.optString("url"),
+            )
+            if (photo.photoId.isNotBlank()) add(photo)
+        }
+        }
+    }
+    val photos = parsePhotos("photos")
+    val hiddenPhotos = parsePhotos("hidden_photos")
+    fun records(name: String): List<YearbookRecord> {
+        val rows = root.optJSONArray(name) ?: JSONArray()
+        return buildList {
+            repeat(rows.length()) { index ->
+                val item = rows.optJSONObject(index) ?: return@repeat
+                val nameValue = item.optString("common_name").ifBlank {
+                    item.optString("name").ifBlank { item.optString("question") }
+                }
+                add(YearbookRecord(
+                    id = item.optString("id").ifBlank {
+                        listOf(item.optString("taxon_id"), item.optString("photo_id"), item.optString("date"))
+                            .filter(String::isNotBlank).joinToString(":")
+                    },
+                    title = item.optString("title").ifBlank { nameValue },
+                    commonName = nameValue,
+                    scientificName = item.optString("scientific_name"),
+                    date = item.optString("date").ifBlank { item.optString("earned_at") },
+                    hikeId = item.optNullableString("hike_id"),
+                    photoId = item.optNullableString("photo_id"),
+                    firstType = item.optString("first_type"),
+                    placeName = item.optString("place_id_or_name").ifBlank { item.optString("place_name") },
+                    previousRecordDate = item.optNullableString("previous_record_date"),
+                    gapDays = if (item.has("gap_days") && !item.isNull("gap_days")) item.optInt("gap_days") else null,
+                ))
+            }
+        }
+    }
+    val outingRows = root.optJSONArray("outings") ?: JSONArray()
+    val outings = buildList {
+        repeat(outingRows.length()) { index ->
+            val item = outingRows.optJSONObject(index) ?: return@repeat
+            add(YearbookOuting(
+                id = item.optString("id"),
+                title = item.optString("title", "Untitled outing"),
+                date = item.optString("hike_date"),
+                distanceMiles = item.optDouble("distance_miles"),
+                durationSeconds = item.optLong("duration_seconds"),
+                locationName = item.optString("location_name"),
+                isArchived = item.optBoolean("is_archived"),
+            ))
+        }
+    }
+    val placeRows = summary.optJSONArray("places") ?: JSONArray()
+    val places = buildList {
+        repeat(placeRows.length()) { index ->
+            val item = placeRows.optJSONObject(index) ?: return@repeat
+            add(item.optString("name") to item.optInt("outing_count"))
+        }
+    }
+    val sequenceRows = root.optJSONArray("monthly_sequence") ?: JSONArray()
+    val sequence = buildList {
+        repeat(sequenceRows.length()) { index ->
+            val item = sequenceRows.optJSONObject(index) ?: return@repeat
+            add(YearbookMonthSummary(
+                year = item.optInt("year"),
+                month = item.optInt("month"),
+                outingCount = item.optInt("outing_count"),
+                miles = item.optDouble("miles"),
+                speciesCount = item.optInt("species_count"),
+                photoCount = item.optInt("photo_count"),
+            ))
+        }
+    }
+    val stageCounts = buildMap {
+        val keys = season.optJSONObject("phenophase_counts") ?: JSONObject()
+        keys.keys().forEach { key -> put(key, keys.optInt(key)) }
+    }
+    val hiddenRows = root.optJSONArray("hidden_photo_ids") ?: JSONArray()
+    return YearbookSnapshot(
+        periodType = period.optString("type", "month"),
+        periodStart = period.optString("start"),
+        periodEndExclusive = period.optString("end_exclusive"),
+        label = period.optString("label"),
+        timeZone = period.optString("time_zone", "UTC"),
+        isComplete = period.optBoolean("is_complete", true),
+        summary = YearbookSummary(
+            outingCount = summary.optInt("outing_count"),
+            miles = summary.optDouble("miles"),
+            activeSeconds = summary.optLong("active_seconds"),
+            placeCount = summary.optInt("place_count"),
+            speciesCount = summary.optInt("species_count"),
+            photoCount = summary.optInt("photo_count"),
+            everydaySpeciesCount = summary.optInt("everyday_species_count"),
+            undatedConfirmedCount = summary.optInt("undated_confirmed_count"),
+            places = places,
+        ),
+        outings = outings,
+        coverPhotoId = cover.optNullableString("photo_id"),
+        coverNote = cover.optString("note"),
+        hiddenPhotoIds = List(hiddenRows.length()) { hiddenRows.optString(it) },
+        photos = photos,
+        hiddenPhotos = hiddenPhotos,
+        firstRecords = records("first_records"),
+        firstAtPlace = records("first_at_place"),
+        firstThisYear = records("first_this_year"),
+        rediscoveries = records("rediscoveries"),
+        phenophaseCounts = stageCounts,
+        seasonSpecies = run {
+            val rows = season.optJSONArray("species") ?: JSONArray()
+            buildList {
+                repeat(rows.length()) { index ->
+                    val item = rows.optJSONObject(index) ?: return@repeat
+                    add(YearbookRecord(
+                        id = item.optString("species_key"),
+                        title = item.optString("name"),
+                        commonName = item.optString("name"),
+                        scientificName = "",
+                        date = "",
+                        hikeId = null,
+                        photoId = item.optJSONArray("photo_ids")?.optString(0),
+                        firstType = item.optJSONArray("phases")?.let { phases ->
+                            List(phases.length()) { phases.optString(it) }.joinToString(", ")
+                        }.orEmpty(),
+                        placeName = "",
+                        previousRecordDate = null,
+                        gapDays = null,
+                    ))
+                }
+            }
+        },
+        milestones = records("milestones"),
+        openQuestions = records("open_questions"),
+        monthlySequence = sequence,
+        guidance = root.optString("guidance"),
     )
 }
 
@@ -1477,6 +2321,7 @@ fun parseFieldBriefing(json: String): FieldBriefing {
     val area = root.optJSONObject("area") ?: JSONObject()
     val period = root.optJSONObject("period") ?: JSONObject()
     val sections = root.optJSONArray("sections") ?: JSONArray()
+    val questions = root.optJSONArray("research_questions") ?: JSONArray()
     return FieldBriefing(
         areaId = area.optString("id"),
         areaName = area.optString("name", "Selected place"),
@@ -1515,6 +2360,20 @@ fun parseFieldBriefing(json: String): FieldBriefing {
                         pendingCredit = item.optBoolean("pending_credit"),
                     )
                 },
+            )
+        },
+        researchQuestions = List(questions.length()) { index ->
+            val item = questions.optJSONObject(index) ?: JSONObject()
+            val photo = item.optJSONObject("anchor_photo") ?: JSONObject()
+            BriefingResearchQuestion(
+                id = item.optString("id"),
+                question = item.optString("question"),
+                status = item.optString("status"),
+                tentativeName = item.optString("tentative_name"),
+                evidence = item.optString("evidence"),
+                revisitOn = item.optNullableString("revisit_on"),
+                anchorPhotoUrl = photo.optString("url"),
+                anchorPhotoThumbnailUrl = photo.optString("thumbnail_url"),
             )
         },
         guidance = root.optString("guidance"),

@@ -1002,6 +1002,20 @@ def extract_observation_taxon_snapshot(observation_payload: dict[str, Any]) -> d
     taxon_id = _coerce_int(taxon.get("id"))
     if taxon_id is None:
         return None
+    rank = _coerce_text(taxon.get("rank"))
+    species_taxon_id = taxon_id if rank == "species" else None
+    ancestors = taxon.get("ancestors")
+    if species_taxon_id is None and isinstance(ancestors, list):
+        species_taxon_id = next(
+            (
+                ancestor_id
+                for ancestor in ancestors
+                if isinstance(ancestor, dict)
+                and str(ancestor.get("rank") or "").casefold() == "species"
+                and (ancestor_id := _coerce_int(ancestor.get("id"))) is not None
+            ),
+            None,
+        )
     common_name = _coerce_text(
         taxon.get("preferred_common_name")
         or taxon.get("english_common_name")
@@ -1011,9 +1025,10 @@ def extract_observation_taxon_snapshot(observation_payload: dict[str, Any]) -> d
     scientific_name = _coerce_text(taxon.get("name") or common_name)
     return {
         "taxon_id": taxon_id,
+        "species_taxon_id": species_taxon_id,
         "common_name": common_name or scientific_name or "Unknown species",
         "scientific_name": scientific_name or common_name or "Unknown species",
-        "rank": _coerce_text(taxon.get("rank")),
+        "rank": rank,
         "iconic_taxon_name": _coerce_text(taxon.get("iconic_taxon_name")),
         "community_taxon_id": _coerce_int(observation.get("community_taxon_id")),
         "quality_grade": _coerce_text(observation.get("quality_grade")),
@@ -1025,6 +1040,18 @@ def extract_observation_taxon_snapshot(observation_payload: dict[str, Any]) -> d
     }
 
 
+def group_posted_observations_by_remote_id(
+    observations: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Deduplicate remote fetches without dropping local records sharing a post."""
+    grouped: dict[str, list[dict[str, Any]]] = {}
+    for observation in observations:
+        remote_id = _coerce_text(observation.get("inat_observation_id"))
+        if remote_id:
+            grouped.setdefault(remote_id, []).append(observation)
+    return grouped
+
+
 def build_observation_sync_candidate(
     local_observation: dict[str, Any],
     inat_observation: dict[str, Any],
@@ -1033,7 +1060,13 @@ def build_observation_sync_candidate(
     if not snapshot:
         return None
     local_taxon_id = _coerce_int(local_observation.get("taxon_id"))
-    if local_taxon_id is not None and local_taxon_id == snapshot["taxon_id"]:
+    local_rank = _coerce_text(local_observation.get("rank"))
+    remote_rank = _coerce_text(snapshot.get("rank"))
+    if (
+        local_taxon_id is not None
+        and local_taxon_id == snapshot["taxon_id"]
+        and (not local_rank or not remote_rank or local_rank == remote_rank)
+    ):
         return None
     local_common = _normalize_name(local_observation.get("common_name"))
     local_scientific = _normalize_name(local_observation.get("scientific_name"))
@@ -1044,6 +1077,28 @@ def build_observation_sync_candidate(
         return None
     if local_taxon_id is not None and names_match and snapshot.get("taxon_id") is None:
         return None
+    rank_order = {
+        "kingdom": 0,
+        "phylum": 1,
+        "class": 2,
+        "order": 3,
+        "family": 4,
+        "genus": 5,
+        "species": 6,
+        "subspecies": 7,
+        "variety": 7,
+        "form": 7,
+    }
+    if local_taxon_id is None:
+        change_kind = "name_only"
+    elif local_taxon_id == snapshot["taxon_id"]:
+        change_kind = "rank_changed"
+    elif local_rank in rank_order and remote_rank in rank_order and rank_order[remote_rank] > rank_order[local_rank]:
+        change_kind = "refinement"
+    elif local_rank in rank_order and remote_rank in rank_order and rank_order[remote_rank] < rank_order[local_rank]:
+        change_kind = "broader"
+    else:
+        change_kind = "different_taxon"
     return {
         "observation_id": str(local_observation.get("id") or ""),
         "inat_observation_id": snapshot.get("observation_id") or _coerce_int(local_observation.get("inat_observation_id")),
@@ -1052,8 +1107,10 @@ def build_observation_sync_candidate(
             "taxon_id": local_taxon_id,
             "common_name": _coerce_text(local_observation.get("common_name")),
             "scientific_name": _coerce_text(local_observation.get("scientific_name")),
+            "rank": local_rank,
         },
         "inat": snapshot,
+        "change_kind": change_kind,
         "reason": "missing_local_taxon" if local_taxon_id is None else "changed_taxon",
     }
 

@@ -76,6 +76,7 @@ import com.hikejournal.app.data.BadgeFinish
 import com.hikejournal.app.data.BadgeMetric
 import com.hikejournal.app.data.BadgeSymbol
 import com.hikejournal.app.data.TrailBadge
+import com.hikejournal.app.data.TrailMedalUnlock
 import com.hikejournal.app.data.TrailBadgeDefinition
 import com.hikejournal.app.data.calculateTrailBadges
 import com.hikejournal.app.ui.theme.Fern
@@ -135,6 +136,34 @@ fun BadgesScreen(
                 }
             }
         }
+        val medalHistory = state.trailMedalHistory?.medals.orEmpty()
+            .filter { it.firstUnlock != null }
+            .sortedBy { it.firstUnlock?.earnedAt ?: "9999" }
+        if (medalHistory.isNotEmpty()) {
+            item(key = "medal-history") {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp)) {
+                    Text("MEDAL HISTORY", style = MaterialTheme.typography.labelMedium, color = TrailText)
+                    Text("First earned", style = MaterialTheme.typography.titleLarge, color = Ink)
+                    medalHistory.forEach { record ->
+                        val unlock = record.firstUnlock ?: return@forEach
+                        Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(record.title, style = MaterialTheme.typography.titleSmall, color = Ink)
+                                Text(
+                                    unlock.earnedAt?.take(10)?.let { date ->
+                                        if (unlock.datePrecision == "estimated") "Estimated from journal · $date" else "First earned · $date"
+                                    } ?: "Earned earlier · date unknown",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkMuted,
+                                )
+                            }
+                            if (!record.eligibleNow) Text("PAST", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                        }
+                        HorizontalDivider(color = Line)
+                    }
+                }
+            }
+        }
         state.badgeNotice?.let { notice ->
             item {
                 Text(
@@ -162,7 +191,8 @@ fun BadgesScreen(
     }
 
     selectedBadge?.let { badge ->
-        BadgeDetailSheet(badge = badge, onDismiss = { selectedBadge = null })
+        val unlock = state.trailMedalHistory?.medals?.firstOrNull { it.badgeId == badge.definition.id }?.firstUnlock
+        BadgeDetailSheet(badge = badge, firstUnlock = unlock, onDismiss = { selectedBadge = null })
     }
 }
 
@@ -423,6 +453,7 @@ internal fun MedalSeal(
 @Composable
 private fun BadgeDetailSheet(
     badge: TrailBadge,
+    firstUnlock: TrailMedalUnlock?,
     onDismiss: () -> Unit,
 ) {
     var animateProgress by remember(badge.definition.id) { mutableStateOf(false) }
@@ -460,6 +491,16 @@ private fun BadgeDetailSheet(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(top = 6.dp),
             )
+            if (badge.earned || firstUnlock != null) {
+                Text(
+                    firstUnlock?.earnedAt?.take(10)?.let { date ->
+                        if (firstUnlock.datePrecision == "estimated") "Estimated from journal · $date" else "First earned · $date"
+                    } ?: "Earned earlier · date unknown",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TrailText,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
             LinearProgressIndicator(
                 progress = { progress },
                 modifier = Modifier.fillMaxWidth().padding(top = 24.dp).height(5.dp).clip(CircleShape),
