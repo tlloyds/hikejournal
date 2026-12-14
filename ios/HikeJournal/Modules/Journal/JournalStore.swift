@@ -420,10 +420,18 @@ final class JournalStore: ObservableObject {
         defer { isInatUpdateLoading = false }
         await syncInatUpdateDecisions(database: context.database)
         do {
-            let job = try await api.startInatUpdateCheck()
+            var job = try await api.startInatUpdateCheck()
             inatUpdateJob = job
+            while job.status == "running" {
+                try Task.checkCancellation()
+                try await cache(job, database: context.database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
+                job = try await api.continueInatUpdateCheck(jobID: job.id)
+                inatUpdateJob = job
+            }
             try await cache(job, database: context.database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
             inatUpdateMessage = job.error
+        } catch is CancellationError {
+            return
         } catch {
             inatUpdateMessage = "The comparison is saved on this iPhone. Reconnect to check linked iNaturalist posts."
         }
@@ -451,10 +459,18 @@ final class JournalStore: ObservableObject {
         defer { isInatUpdateLoading = false }
         await syncInatUpdateDecisions(database: context.database)
         do {
-            let job = try await api.continueInatUpdateCheck(jobID: jobID)
+            var job = try await api.continueInatUpdateCheck(jobID: jobID)
             inatUpdateJob = job
+            while job.status == "running" {
+                try Task.checkCancellation()
+                try await cache(job, database: context.database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
+                job = try await api.continueInatUpdateCheck(jobID: job.id)
+                inatUpdateJob = job
+            }
             try await cache(job, database: context.database, namespace: Cache.inatUpdates, key: "job", lifetime: 60 * 60 * 24 * 365 * 10)
             inatUpdateMessage = job.error
+        } catch is CancellationError {
+            return
         } catch {
             inatUpdateMessage = "The remaining check is saved and will resume when connected."
         }

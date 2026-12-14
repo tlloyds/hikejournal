@@ -2710,7 +2710,11 @@ private struct InatUpdatesWorkspace: View {
                             .foregroundStyle(HikeJournalTheme.inkMuted)
                         Spacer()
                         if ["running", "paused", "reconnect_required"].contains(job.status) {
-                            Button(job.status == "reconnect_required" ? "Reconnect iNaturalist" : "Continue") {
+                            Button(
+                                journal.isInatUpdateLoading
+                                    ? "Checking…"
+                                    : (job.status == "reconnect_required" ? "Reconnect iNaturalist" : "Continue")
+                            ) {
                                 if job.status == "reconnect_required" { onConnect() }
                                 else { Task { await journal.continueInatUpdateCheck() } }
                             }

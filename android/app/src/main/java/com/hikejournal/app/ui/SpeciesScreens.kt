@@ -481,27 +481,45 @@ fun SpeciesIndexScreen(
         }
         if (mode == SpeciesMode.Collection) {
             item {
-                Row(
+                Column(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    TextButton(onClick = { inatUpdatesOpen = true }) {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text("iNaturalist updates")
-                        if (pendingInatDecisionCount > 0) {
-                            Text(" · $pendingInatDecisionCount pending")
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(onClick = { inatUpdatesOpen = true }, modifier = Modifier.weight(1.2f)) {
+                            Icon(Icons.Rounded.CloudSync, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                if (pendingInatDecisionCount > 0) "iNaturalist · $pendingInatDecisionCount pending" else "iNaturalist updates",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                blindSpotsOpen = true
+                                onLoadBlindSpots()
+                            },
+                            modifier = Modifier.weight(0.8f),
+                        ) {
+                            Text("Blind spots", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    TextButton(onClick = {
-                        blindSpotsOpen = true
-                        onLoadBlindSpots()
-                    }) {
-                        Text("Blind spots")
-                    }
-                    inatUpdateJob?.lastSuccessfulCheckAt?.let { checkedAt ->
-                        Text("Checked ${checkedAt.take(10)}", style = MaterialTheme.typography.labelSmall, color = InkMuted)
+                    inatUpdateJob
+                        ?.takeIf { it.status == "complete" }
+                        ?.lastSuccessfulCheckAt
+                        ?.takeIf { it.isNotBlank() && it != "null" }
+                        ?.let { checkedAt ->
+                            Text(
+                                "Checked ${checkedAt.take(10)}",
+                                modifier = Modifier.fillMaxWidth().padding(start = 12.dp),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkMuted,
+                            )
                     }
                 }
             }
@@ -1396,7 +1414,7 @@ private fun InatUpdatesDialog(
                 } else {
                     Text(
                         when (job.status) {
-                            "complete" -> "Checked ${job.checkedCount} of ${job.totalCount} posts${job.lastSuccessfulCheckAt?.let { " · ${it.take(10)}" } ?: ""}"
+                            "complete" -> "Checked ${job.checkedCount} of ${job.totalCount} posts${job.lastSuccessfulCheckAt?.takeIf { it.isNotBlank() && it != "null" }?.let { " · ${it.take(10)}" } ?: ""}"
                             "reconnect_required" -> "Reconnect iNaturalist to resume this check."
                             "paused" -> "Paused after ${job.checkedCount} of ${job.totalCount}. Continue when ready."
                             else -> "Checking ${job.checkedCount} of ${job.totalCount} linked posts."
@@ -1410,8 +1428,14 @@ private fun InatUpdatesDialog(
                 job?.error?.let { Text(it, color = TrailText) }
                 if (currentStatus in setOf("running", "paused", "reconnect_required")) {
                     Button(onClick = if (currentStatus == "reconnect_required") onConnect else onContinue, enabled = !loading) {
-                        if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        else Text(if (currentStatus == "reconnect_required") "Connect iNaturalist" else "Continue check")
+                        if (loading) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                                Text("Checking…")
+                            }
+                        } else {
+                            Text(if (currentStatus == "reconnect_required") "Connect iNaturalist" else "Continue check")
+                        }
                     }
                 }
                 val availableItems = job?.results.orEmpty().filter { it.inat != null && it.state != "unavailable" }

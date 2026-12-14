@@ -976,7 +976,9 @@ class HikeJournalRepository(context: Context) {
             status = root.optString("status", "running"),
             checkedCount = root.optInt("checked_count"),
             totalCount = root.optInt("total_count"),
-            lastSuccessfulCheckAt = root.optString("last_successful_check_at").takeIf(String::isNotBlank),
+            lastSuccessfulCheckAt = root.optString("last_successful_check_at").takeUnless {
+                root.isNull("last_successful_check_at") || it.isBlank() || it == "null"
+            },
             error = root.optString("error").takeIf { !root.isNull("error") && it.isNotBlank() },
             results = items,
         )

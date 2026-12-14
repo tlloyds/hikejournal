@@ -14,6 +14,7 @@ import com.hikejournal.app.data.ApiException
 import com.hikejournal.app.data.HikeJournalRepository
 import com.hikejournal.app.data.InatUpdateJob
 import com.hikejournal.app.data.InatUpdateItem
+import com.hikejournal.app.data.advanceInatUpdateCheck
 import com.hikejournal.app.data.MapBounds
 import com.hikejournal.app.data.PerformanceTrace
 import com.hikejournal.app.data.HikeLocation
@@ -1082,26 +1083,37 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.isInatUpdateLoading) return
         _state.update { it.copy(isInatUpdateLoading = true, error = null, notice = null) }
         viewModelScope.launch {
-            runCatching { repository.startInatUpdateCheck() }
-                .onSuccess { job ->
-                    _state.update {
-                        it.copy(
-                            inatUpdateJob = job,
-                            isInatUpdateLoading = false,
-                            pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
-                            notice = if (job.error != null) job.error else null,
-                        )
-                    }
+            try {
+                val started = repository.startInatUpdateCheck()
+                _state.update {
+                    it.copy(
+                        inatUpdateJob = started,
+                        pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
+                        notice = started.error,
+                    )
                 }
-                .onFailure { error ->
-                    _state.update {
-                        it.copy(
-                            inatUpdateJob = repository.cachedInatUpdateJob(),
-                            isInatUpdateLoading = false,
-                            error = error.userMessage(),
-                        )
-                    }
+                val job = advanceInatUpdateCheck(started, repository::continueInatUpdateCheck) { progress ->
+                    _state.update { it.copy(inatUpdateJob = progress, notice = progress.error) }
                 }
+                _state.update {
+                    it.copy(
+                        inatUpdateJob = job,
+                        isInatUpdateLoading = false,
+                        pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
+                        notice = job.error,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _state.update {
+                    it.copy(
+                        inatUpdateJob = repository.cachedInatUpdateJob(),
+                        isInatUpdateLoading = false,
+                        error = error.userMessage(),
+                    )
+                }
+            }
         }
     }
 
@@ -1110,9 +1122,17 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         if (_state.value.isInatUpdateLoading) return
         _state.update { it.copy(isInatUpdateLoading = true, error = null) }
         viewModelScope.launch {
-            runCatching { repository.continueInatUpdateCheck(jobId) }
-                .onSuccess { job -> _state.update { it.copy(inatUpdateJob = job, isInatUpdateLoading = false, notice = job.error) } }
-                .onFailure { error -> _state.update { it.copy(isInatUpdateLoading = false, error = error.userMessage()) } }
+            try {
+                val continued = repository.continueInatUpdateCheck(jobId)
+                val job = advanceInatUpdateCheck(continued, repository::continueInatUpdateCheck) { progress ->
+                    _state.update { it.copy(inatUpdateJob = progress, notice = progress.error) }
+                }
+                _state.update { it.copy(inatUpdateJob = job, isInatUpdateLoading = false, notice = job.error) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                _state.update { it.copy(inatUpdateJob = repository.cachedInatUpdateJob(), isInatUpdateLoading = false, error = error.userMessage()) }
+            }
         }
     }
 
