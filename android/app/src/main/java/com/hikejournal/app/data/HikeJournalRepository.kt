@@ -831,7 +831,7 @@ class HikeJournalRepository(context: Context) {
         jobId: String,
     ): InatUpdateJob? {
         val operationId = UUID.randomUUID().toString()
-        return try {
+        val updated = try {
             api.decideInatUpdateJson(jobId, item.observationId, operationId, decision)
             val updated = api.getInatUpdateCheckJson(jobId)
             saveInatUpdateJob(updated)
@@ -843,6 +843,8 @@ class HikeJournalRepository(context: Context) {
             enqueueInatDecision(jobId, item.observationId, operationId, decision)
             markCachedInatDecision(item.observationId, decision)
         }
+        if (decision == "accept") invalidateSpeciesCaches()
+        return updated
     }
 
     suspend fun syncInatUpdateDecisions() {

@@ -14,6 +14,7 @@ import com.hikejournal.app.data.ApiException
 import com.hikejournal.app.data.HikeJournalRepository
 import com.hikejournal.app.data.InatUpdateJob
 import com.hikejournal.app.data.InatUpdateItem
+import com.hikejournal.app.data.InatUpdateTaxon
 import com.hikejournal.app.data.advanceInatUpdateCheck
 import com.hikejournal.app.data.MapBounds
 import com.hikejournal.app.data.PerformanceTrace
@@ -83,6 +84,7 @@ import com.hikejournal.app.data.buildConfirmedSpeciesCelebration
 import com.hikejournal.app.data.buildHikeMilestoneCelebration
 import com.hikejournal.app.data.buildKnownSpeciesRediscoveryCelebration
 import com.hikejournal.app.data.buildIdentificationCelebration
+import com.hikejournal.app.data.buildInatUpdateDiscoveryCelebration
 import com.hikejournal.app.data.speciesTypeCounts
 import com.hikejournal.app.data.reviewQueueAfterDecision
 import com.hikejournal.app.data.withoutHikes
@@ -264,6 +266,11 @@ internal fun AppState.withoutLongitudinalScreens(): AppState = copy(
 
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = HikeJournalRepository(application)
+    private val inatDecisionMutex = Mutex()
+    private val pendingInatCelebrations = mutableListOf<Pair<String, FieldCelebration>>()
+    private var inatGuideOwner: String? = null
+    private var inatGuideSnapshot: List<SpeciesRecord>? = null
+    private val acceptedInatTaxa = mutableListOf<InatUpdateTaxon>()
     private val trackingRepository = TrackingRepository.get(application)
     private val appContext = application.applicationContext
     private val _state = MutableStateFlow(
@@ -1139,19 +1146,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun decideInatUpdate(item: InatUpdateItem, decision: String) {
         val job = _state.value.inatUpdateJob ?: return
         viewModelScope.launch {
-            runCatching { repository.decideInatUpdate(item, decision, job.id) }
-                .onSuccess { updated ->
-                    _state.update {
-                        it.copy(
-                            inatUpdateJob = updated ?: repository.cachedInatUpdateJob(),
-                            pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
-                            notice = if (repository.pendingInatUpdateDecisionCount() > 0) {
-                                "Decision saved on this phone. It will sync when connected."
-                            } else null,
-                        )
-                    }
-                }
-                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
+            performInatDecisions(listOf(item), decision, job.id)
         }
     }
 
@@ -1319,20 +1314,76 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         val job = _state.value.inatUpdateJob ?: return
         if (items.isEmpty()) return
         viewModelScope.launch {
-            for (item in items) {
-                val result = runCatching { repository.decideInatUpdate(item, "accept", job.id) }
-                if (result.isFailure) {
-                    _state.update { it.copy(error = result.exceptionOrNull()?.userMessage()) }
-                    break
+            performInatDecisions(items, "accept", job.id)
+        }
+    }
+
+    private suspend fun performInatDecisions(items: List<InatUpdateItem>, decision: String, jobId: String) {
+        inatDecisionMutex.withLock {
+            val owner = identificationRevealOwner(repository)
+            if (owner != inatGuideOwner) {
+                inatGuideOwner = owner
+                inatGuideSnapshot = null
+                acceptedInatTaxa.clear()
+            }
+            // Read the guide before accepting, since the server may immediately replace the ID.
+            if (decision == "accept" && owner != null) {
+                val fresh = withTimeoutOrNull(5_000L) {
+                    try {
+                        repository.loadSpecies(forceRefresh = true).value
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
-                _state.update {
-                    it.copy(
-                        inatUpdateJob = result.getOrNull() ?: repository.cachedInatUpdateJob(),
-                        pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
-                    )
+                inatGuideSnapshot = fresh ?: inatGuideSnapshot
+                    ?: _state.value.species.takeIf { it.isNotEmpty() }
+            }
+            for (item in items) {
+                if (owner != identificationRevealOwner(repository)) return@withLock
+                try {
+                    val updated = repository.decideInatUpdate(item, decision, jobId)
+                    if (owner != identificationRevealOwner(repository)) return@withLock
+                    _state.update {
+                        it.copy(
+                            inatUpdateJob = updated ?: repository.cachedInatUpdateJob(),
+                            pendingInatUpdateDecisionCount = repository.pendingInatUpdateDecisionCount(),
+                            species = if (decision == "accept") emptyList() else it.species,
+                            sightings = if (decision == "accept") emptyList() else it.sightings,
+                            badgesHydrated = if (decision == "accept") false else it.badgesHydrated,
+                            notice = if (repository.pendingInatUpdateDecisionCount() > 0) {
+                                "Decision saved on this phone. It will sync when connected."
+                            } else null,
+                        )
+                    }
+                    if (decision == "accept" && owner != null) {
+                        val celebration = inatGuideSnapshot?.let {
+                            buildInatUpdateDiscoveryCelebration(item, it, acceptedInatTaxa)
+                        }
+                        if (celebration != null) {
+                            item.inat?.let(acceptedInatTaxa::add)
+                            identificationRevealMutex.withLock {
+                                pendingInatCelebrations.add(owner to celebration)
+                                showNextInatCelebrationLocked(owner)
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    _state.update { it.copy(error = error.userMessage()) }
+                    break
                 }
             }
         }
+    }
+
+    private fun showNextInatCelebrationLocked(owner: String) {
+        pendingInatCelebrations.removeAll { it.first != owner }
+        if (_state.value.celebration != null || pendingInatCelebrations.isEmpty()) return
+        val celebration = pendingInatCelebrations.removeAt(0).second
+        _state.update { it.copy(celebration = celebration) }
     }
 
     private fun persistFieldChecklists(checklists: List<FieldChecklist>) {
@@ -3962,6 +4013,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { state ->
                     if (state.celebration?.id == celebration?.id) state.copy(celebration = null) else state
                 }
+                identificationRevealOwner(repository)?.let(::showNextInatCelebrationLocked)
             }
             showNextIdentificationReveal()
         }

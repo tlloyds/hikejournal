@@ -162,29 +162,7 @@ fun buildConfirmedSpeciesCelebration(
     val existing = existingSpecies.firstOrNull { it.identity() == candidate.identity() }
     if (existing == null) {
         val before = existingSpecies.distinctBy { it.identity() }.size
-        val after = before + 1
-        val unlocked = unlockedFieldGuideBadge(before, after)
-        val next = nextFieldGuideBadge(after)
-        val group = lifeGroupLabel(candidate.iconicTaxonName)
-        return FieldCelebration(
-            id = "species:${candidate.identity()}:${photo.id}",
-            kind = CelebrationKind.Discovery,
-            eyebrow = "NEW TO YOUR FIELD GUIDE",
-            title = candidate.commonName.ifBlank { candidate.scientificName.ifBlank { "New species" } },
-            detail = "You haven't previously logged this ${lifeGroupSubject(candidate.iconicTaxonName)}, this will be the first entry for this species in your field guide.",
-            imageUrls = listOf(photo.url).filter(String::isNotBlank),
-            highlights = listOf(
-                CelebrationHighlight(after.toString(), "species logged"),
-                CelebrationHighlight(group.replaceFirstChar(Char::titlecase), "life group"),
-            ),
-            badgeTitle = unlocked?.title,
-            earnedBadgeId = unlocked?.id,
-            badgeProgress = when {
-                unlocked != null -> unlocked.requirement
-                next != null -> "$after / ${next.target.toInt()} · ${next.title}"
-                else -> "$after species in your Field Guide"
-            },
-        )
+        return buildNewSpeciesCelebration(candidate, photo.id, photo.url, before)
     }
 
     val previous = parseObservedInstant(existing.latestSeen)
@@ -206,6 +184,61 @@ fun buildConfirmedSpeciesCelebration(
             CelebrationHighlight(days.toString(), "days apart"),
             CelebrationHighlight((existing.encounterCount + 1).toString(), "encounters"),
         ),
+    )
+}
+
+private fun buildNewSpeciesCelebration(
+    candidate: ReviewCandidate,
+    photoId: String,
+    photoUrl: String,
+    before: Int,
+): FieldCelebration {
+    val after = before + 1
+    val unlocked = unlockedFieldGuideBadge(before, after)
+    val next = nextFieldGuideBadge(after)
+    val group = lifeGroupLabel(candidate.iconicTaxonName)
+    return FieldCelebration(
+        id = "species:${candidate.identity()}:$photoId",
+        kind = CelebrationKind.Discovery,
+        eyebrow = "NEW TO YOUR FIELD GUIDE",
+        title = candidate.commonName.ifBlank { candidate.scientificName.ifBlank { "New species" } },
+        detail = "You haven't previously logged this ${lifeGroupSubject(candidate.iconicTaxonName)}. This is its first entry in your Field Guide.",
+        imageUrls = listOf(photoUrl).filter(String::isNotBlank),
+        highlights = listOf(
+            CelebrationHighlight(after.toString(), "species logged"),
+            *if (group == "species") emptyArray() else arrayOf(
+                CelebrationHighlight(group.replaceFirstChar(Char::titlecase), "life group"),
+            ),
+        ),
+        badgeTitle = unlocked?.title,
+        earnedBadgeId = unlocked?.id,
+        badgeProgress = when {
+            unlocked != null -> unlocked.requirement
+            next != null -> "$after / ${next.target.toInt()} · ${next.title}"
+            else -> "$after species in your Field Guide"
+        },
+    )
+}
+
+internal fun buildInatUpdateDiscoveryCelebration(
+    item: InatUpdateItem,
+    existingSpecies: List<SpeciesRecord>,
+    accepted: List<InatUpdateTaxon>,
+): FieldCelebration? {
+    val taxon = item.inat ?: return null
+    if (taxon.taxonId <= 0 || taxon.rank.lowercase(Locale.US) !in setOf("species", "subspecies", "variety", "form")) return null
+    fun matches(id: Long?, name: String, otherId: Long?, otherName: String): Boolean =
+        if (id != null && otherId != null) id == otherId
+        else name.isNotBlank() && name.trim().equals(otherName.trim(), ignoreCase = true)
+    if (matches(taxon.taxonId, taxon.scientificName, item.local.taxonId, item.local.scientificName)) return null
+    if (existingSpecies.any { matches(taxon.taxonId, taxon.scientificName, it.taxonId, it.scientificName) }) return null
+    if (accepted.any { matches(taxon.taxonId, taxon.scientificName, it.taxonId, it.scientificName) }) return null
+    val extraCount = accepted.distinctBy { it.taxonId }.count { previous ->
+        existingSpecies.none { matches(previous.taxonId, previous.scientificName, it.taxonId, it.scientificName) }
+    }
+    return buildNewSpeciesCelebration(
+        ReviewCandidate(taxon.taxonId, taxon.commonName, taxon.scientificName, null),
+        item.photoId, item.photoUrl, existingSpecies.distinctBy { it.identity() }.size + extraCount,
     )
 }
 
