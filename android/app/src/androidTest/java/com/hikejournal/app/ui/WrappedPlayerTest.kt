@@ -71,11 +71,11 @@ class WrappedPlayerTest {
             }
         }
         rule.mainClock.advanceTimeBy(1400)
-        rule.onNodeWithText("Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Field Notes").assertIsDisplayed()
         capture("0")
         rule.onNodeWithContentDescription("Pause story").performClick()
         rule.mainClock.advanceTimeBy(8_000)
-        rule.onNodeWithText("Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Field Notes").assertIsDisplayed()
         rule.onNodeWithContentDescription("Resume story").performClick()
         rule.mainClock.advanceTimeBy(5_600)
         rule.onNodeWithText("182.6").assertIsDisplayed()
@@ -87,6 +87,13 @@ class WrappedPlayerTest {
             rule.mainClock.advanceTimeBy(1500)
             capture(index.toString())
         }
+        rule.onNodeWithText("Share video").performClick()
+        rule.mainClock.advanceTimeBy(1000)
+        rule.onNodeWithText("Share your Field Notes video").assertIsDisplayed()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.mainClock.advanceTimeBy(1000)
+        rule.onNodeWithContentDescription("Recap options").performClick()
+        rule.mainClock.advanceTimeBy(1000)
         rule.onNodeWithText("Share recap").performClick()
         rule.mainClock.autoAdvance = true
         rule.waitUntil(5000) { rule.onAllNodesWithContentDescription("Recap preview").fetchSemanticsNodes().isNotEmpty() }
@@ -112,22 +119,37 @@ class WrappedPlayerTest {
         rule.mainClock.advanceTimeBy(1000)
         rule.onRoot().performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(7000)
-        rule.onNodeWithText("Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Field Notes").assertIsDisplayed()
         rule.onRoot().performTouchInput { advanceEventTime(7000); up() }
         rule.mainClock.advanceTimeBy(800)
-        rule.onNodeWithText("Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Field Notes").assertIsDisplayed()
         rule.onRoot().performTouchInput { click(center) }
         rule.mainClock.advanceTimeBy(900)
         rule.onNodeWithText("182.6").assertIsDisplayed()
         rule.onRoot().performTouchInput { swipeRight() }
         rule.mainClock.advanceTimeBy(900)
-        rule.onNodeWithText("Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Field Notes").assertIsDisplayed()
         rule.onNodeWithContentDescription("Choose period").performClick()
         rule.mainClock.advanceTimeBy(7500)
         rule.onNodeWithText("Last month").assertIsDisplayed()
         rule.onNodeWithText("Cancel").performClick()
         rule.mainClock.advanceTimeBy(500)
-        rule.onNodeWithText("Wrapped").assertIsDisplayed()
+        rule.onNodeWithText("Field Notes").assertIsDisplayed()
+    }
+
+    @Test fun sharesAnIndividualPage() {
+        val data = snapshot
+        rule.setContent {
+            HikeJournalTheme {
+                YearbookScreen("year", data.periodStart, data, emptyList(), false, {}, { _, _ -> }, { _, _, _, _ -> })
+            }
+        }
+        rule.onNodeWithContentDescription("Share this page").performClick()
+        rule.onNodeWithText("Share this Field Notes page").assertIsDisplayed()
+        rule.waitUntil(10_000) {
+            rule.onAllNodesWithContentDescription("Field Notes page preview").fetchSemanticsNodes().isNotEmpty()
+        }
+        rule.onNodeWithText("Cancel").performClick()
     }
 
     @Test fun emptyMonthLetsYouChooseThePreviousDecember() {

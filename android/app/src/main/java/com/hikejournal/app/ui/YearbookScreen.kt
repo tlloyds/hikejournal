@@ -42,24 +42,24 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun WrappedEntry(onPlay: () -> Unit) {
-    PatternedForestSurface(Modifier.fillMaxWidth().clickable(onClickLabel = "Play Wrapped", onClick = onPlay)) {
+    PatternedForestSurface(Modifier.fillMaxWidth().clickable(onClickLabel = "Play Field Notes", onClick = onPlay)) {
         Row(
             Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(WrappedPine, Color.Transparent)))
                 .padding(horizontal = 20.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text("YOUR YEAR SO FAR", style = MaterialTheme.typography.labelSmall, color = WrappedLime)
-                Text("${LocalDate.now().year} Wrapped", style = MaterialTheme.typography.headlineMedium,
+                Text("HIKEJOURNAL", style = MaterialTheme.typography.labelSmall, color = WrappedLime)
+                Text("Field Notes ${LocalDate.now().year}", style = MaterialTheme.typography.headlineMedium,
                     fontStyle = FontStyle.Italic, color = Color.White)
             }
-            Icon(Icons.Rounded.PlayArrow, "Play HikeJournal Wrapped", tint = WrappedPine,
+            Icon(Icons.Rounded.PlayArrow, "Play HikeJournal Field Notes", tint = WrappedPine,
                 modifier = Modifier.size(44.dp).background(WrappedLime, CircleShape).padding(8.dp))
         }
     }
 }
 
-private enum class Panel { Period, Menu, Log, Edit, Share }
+private enum class Panel { Period, Menu, Log, Edit, Share, Video, Page }
 
 @Composable
 internal fun YearbookScreen(
@@ -75,6 +75,8 @@ internal fun YearbookScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var panel by rememberSaveable { mutableStateOf<Panel?>(null) }
+    var sharedPage by remember { mutableIntStateOf(0) }
+    var sharedProgress by remember { mutableFloatStateOf(0f) }
     val matching = snapshot?.takeIf { it.periodType == periodType && it.periodStart == periodStart }
     val story = remember(matching, hikes) { matching?.let { buildWrappedStory(it, hikes) } }
     val name = periodName(periodType, periodStart)
@@ -107,7 +109,12 @@ internal fun YearbookScreen(
     } else {
         val current = story.edition
         WrappedPlayer(story, panel != null, onBack, onPeriod = { panel = Panel.Period },
-            onMenu = { panel = Panel.Menu }, onShare = { panel = Panel.Share })
+            onMenu = { panel = Panel.Menu }, onShare = { panel = Panel.Video },
+            onSharePage = { index, progress ->
+                sharedPage = index
+                sharedProgress = progress
+                panel = Panel.Page
+            })
         when (panel) {
             Panel.Menu -> WrappedMenu(
                 onDismiss = dismiss,
@@ -118,6 +125,8 @@ internal fun YearbookScreen(
                 },
             )
             Panel.Share -> WrappedSharePreview(story, dismiss)
+            Panel.Video -> WrappedVideoDialog(story, dismiss)
+            Panel.Page -> WrappedPageShareDialog(story, sharedPage, sharedProgress, dismiss)
             Panel.Edit -> EditWrapped(story, dismiss) { id, note ->
                 onSaveEdits(current, id, current.hiddenPhotoIds, note)
                 dismiss()
@@ -153,6 +162,7 @@ private fun WrappedMenu(onDismiss: () -> Unit, onSelect: (Panel) -> Unit, onPdf:
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Parchment) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
             listOf(
+                Triple("Share full story as video", Icons.Rounded.Videocam, Panel.Video),
                 Triple("Share recap", Icons.Rounded.IosShare, Panel.Share),
                 Triple("Field log", Icons.AutoMirrored.Rounded.MenuBook, Panel.Log),
                 Triple("Edit cover and note", Icons.Rounded.Tune, Panel.Edit),

@@ -3716,3 +3716,30 @@ def test_species_edit_exposes_exact_saved_subspecies_and_keeps_field_guide_group
     assert result["species"][0]["common_name"] == "Southern Black Racer"
     assert repository.current["species_taxon_id"] == 27137
     assert repository.current["rank"] == "subspecies"
+
+
+def test_yearbook_uses_all_visible_route_durations(monkeypatch):
+    class Query:
+        def select(self, *args): return self
+        def eq(self, *args): return self
+        def in_(self, *args): return self
+        def limit(self, *args): return self
+        def execute(self): return SimpleNamespace(data=[])
+
+    svc = SimpleNamespace(
+        client=SimpleNamespace(table=lambda _: Query()),
+        repository=SimpleNamespace(list_mobile_map_route_imports=lambda ids: [
+            {"hike_id": "a", "duration_seconds": 3600},
+            {"hike_id": "b", "duration_seconds": 1800},
+        ]),
+    )
+    monkeypatch.setattr(mobile_api, "_visible_hikes", lambda _: [
+        {"id": "a", "hike_date": "2024-01-01"},
+        {"id": "b", "hike_date": "2024-02-01"},
+        {"id": "c", "hike_date": "2024-03-01"},
+    ])
+    monkeypatch.setattr(mobile_api, "_visible_species_data", lambda _: ([], {}, {}))
+    result, _ = mobile_api._make_yearbook(svc, period_type="year", period_start=date(2024, 1, 1), owner_id="owner")
+    assert result["summary"]["active_seconds"] == 5400
+    assert result["summary"]["timed_hike_count"] == 2
+    assert result["summary"]["outing_count"] == 3

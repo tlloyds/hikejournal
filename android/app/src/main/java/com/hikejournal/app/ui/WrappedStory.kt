@@ -6,6 +6,7 @@ import com.hikejournal.app.data.YearbookMonthSummary
 import com.hikejournal.app.data.YearbookOuting
 import com.hikejournal.app.data.YearbookPhoto
 import com.hikejournal.app.data.YearbookSnapshot
+import com.hikejournal.app.data.YearbookSpeciesGroup
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -20,6 +21,7 @@ internal sealed interface Chapter {
     data class Place(val name: String, val visits: Int, val routes: List<MapRoute>) : Chapter
     data object Photos : Chapter
     data class Guide(val discovery: YearbookPhoto?) : Chapter
+    data class SpeciesGroup(val group: YearbookSpeciesGroup) : Chapter
     data object Recap : Chapter
 }
 
@@ -86,8 +88,9 @@ internal fun buildWrappedStory(edition: YearbookSnapshot, library: List<Hike>): 
         val time = hikes[outing.id]?.durationSeconds ?: 0L
         if (outing.durationSeconds == 0L && time > 0) outing.copy(durationSeconds = time) else outing
     }
-    val seconds = summary.activeSeconds.takeIf { it > 0 } ?: outings.sumOf { it.durationSeconds }
-    val timedHikes = if (outings.sumOf { it.durationSeconds } == seconds) {
+    val seconds = if (summary.timedHikeCount != null) summary.activeSeconds
+        else summary.activeSeconds.takeIf { it > 0 } ?: outings.sumOf { it.durationSeconds }
+    val timedHikes = summary.timedHikeCount ?: if (outings.sumOf { it.durationSeconds } == seconds) {
         outings.count { it.durationSeconds > 0 }
     } else 0
     // Annual observation totals are distinct counts, not sums of the monthly sequence.
@@ -98,7 +101,7 @@ internal fun buildWrappedStory(edition: YearbookSnapshot, library: List<Hike>): 
     val photoCount = hikePhotos ?: summary.photoCount
     val photoLabel = (if (hikePhotos != null) "hike " else "field guide ") + plural(photoCount, "photo")
 
-    val observations = (edition.photos + edition.hiddenPhotos).distinctBy { it.photoId }
+    val observations = (edition.photos + edition.hiddenPhotos + edition.speciesGroups.mapNotNull { it.photo }).distinctBy { it.photoId }
     val byUrl = observations.associateBy { it.url.substringBefore('?') }
     val hidden = edition.hiddenPhotoIds.toSet()
     val identified = observations.filter { it.url.isNotBlank() }.mapTo(hashSetOf()) { it.photoId }
@@ -178,6 +181,10 @@ internal fun buildWrappedStory(edition: YearbookSnapshot, library: List<Hike>): 
             val firsts = edition.firstRecords.mapNotNull { photos[it.photoId] }
             val discovery = firsts.firstOrNull { it.photoId !in used } ?: firsts.firstOrNull()
             addPage(Chapter.Guide(discovery), discovery ?: edition.photos.mapNotNull { photos[it.photoId] }.firstOrNull())
+            edition.speciesGroups.forEach { group ->
+                val image = group.photo?.let { photos[it.photoId] }
+                addPage(Chapter.SpeciesGroup(group.copy(photo = image)), image)
+            }
         }
         if (photoCount > 0 || visible.size > 1) {
             val reel = covers.values.filter { it.photoId in photos }

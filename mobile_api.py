@@ -7477,6 +7477,18 @@ def _make_yearbook(
     )
     hike_ids = [str(item["id"]) for item in yearbook["outings"] if item.get("id")]
     route_rows = svc.repository.list_mobile_map_route_imports(hike_ids) if hike_ids else []
+    # Route imports contain the recorded time. The hike list itself has no
+    # duration, and a device may only have opened a subset of its hikes.
+    duration_by_hike: dict[str, int] = {}
+    for row in route_rows:
+        hike_id = str(row.get("hike_id") or "")
+        if hike_id and hike_id not in duration_by_hike:
+            duration_by_hike[hike_id] = max(0, int(row.get("duration_seconds") or 0))
+    for outing in yearbook["outings"]:
+        if outing["id"] in duration_by_hike:
+            outing["duration_seconds"] = duration_by_hike[outing["id"]]
+    yearbook["summary"]["active_seconds"] = sum(item["duration_seconds"] for item in yearbook["outings"])
+    yearbook["summary"]["timed_hike_count"] = sum(item["duration_seconds"] > 0 for item in yearbook["outings"])
     routes = []
     for route_row in route_rows:
         hike_id = str(route_row.get("hike_id") or "")

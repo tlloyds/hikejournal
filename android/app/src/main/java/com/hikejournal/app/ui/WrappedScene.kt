@@ -105,7 +105,7 @@ internal fun WrappedScene(story: WrappedStory, page: WrappedPage, active: Boolea
                     Chapter.Cover -> {
                         BrandMark(Modifier.size(58.dp, 69.dp))
                         FittedLine("HikeJournal", 76, Cream)
-                        FittedLine("Wrapped", 78, WrappedLime, serif = true)
+                        FittedLine("Field Notes", 78, WrappedLime, serif = true)
                         Spacer(Modifier.height(16.dp))
                         Kicker(if (edition.isComplete) periodName(edition.periodType, edition.periodStart)
                             else "${periodName(edition.periodType, edition.periodStart)} · ${edition.periodType} so far", Cream)
@@ -137,7 +137,7 @@ internal fun WrappedScene(story: WrappedStory, page: WrappedPage, active: Boolea
                         val days = story.seconds / 86_400
                         if (days > 0) Headline(if (days == 1L) "A full day outside." else "$days full days outside.")
                         if (story.timedHikes in 1 until summary.outingCount) {
-                            Caption("Across ${story.timedHikes} timed ${plural(story.timedHikes, "hike")}")
+                            Caption("${countText(story.timedHikes)} of ${countText(summary.outingCount)} hikes have recorded time")
                         } else if (chapter.favoriteDay != null) Caption(chapter.favoriteDay)
                     }
                     is Chapter.Trail -> {
@@ -180,6 +180,20 @@ internal fun WrappedScene(story: WrappedStory, page: WrappedPage, active: Boolea
                             if (it.commonName.isNotBlank()) Caption("${it.commonName}  ·  ${storyDate(it.date)}")
                         }
                     }
+                    is Chapter.SpeciesGroup -> {
+                        val group = chapter.group
+                        Kicker("In your field guide")
+                        FittedLine(countText(group.speciesCount), 114, WrappedLime)
+                        Headline(when (group.group) {
+                            "plants" -> "plant species"
+                            "animals" -> "animal species"
+                            "fungi" -> "fungi species"
+                            else -> "other species"
+                        })
+                        group.photo?.let {
+                            if (it.commonName.isNotBlank()) Caption("${it.commonName}  ·  ${storyDate(it.date)}")
+                        }
+                    }
                     Chapter.Photos -> {
                         if (story.photoCount > 0) {
                             FittedLine(countText(story.photoCount), 116, Cream)
@@ -194,7 +208,7 @@ internal fun WrappedScene(story: WrappedStory, page: WrappedPage, active: Boolea
                     Chapter.Recap -> {
                         BrandMark(Modifier.size(40.dp, 48.dp))
                         FittedLine("HikeJournal", 48, Cream)
-                        FittedLine("Wrapped", 54, WrappedLime, true)
+                        FittedLine("Field Notes", 54, WrappedLime, true)
                         Spacer(Modifier.height(12.dp))
                         Kicker(edition.label, Cream)
                         Spacer(Modifier.height(24.dp))

@@ -50,6 +50,22 @@ def _species_key(item: dict[str, Any]) -> str:
     return f"scientific:{scientific}" if scientific else f"common:{str(item.get('common_name') or 'unknown').strip().casefold()}"
 
 
+def _species_group(observation: dict[str, Any]) -> str:
+    iconic = str(observation.get("iconic_taxon_name") or "").strip().casefold()
+    if iconic == "plantae":
+        return "plants"
+    if iconic == "fungi":
+        return "fungi"
+    if iconic in {
+        "animalia", "aves", "mammalia", "insecta", "arachnida", "reptilia",
+        "amphibia", "actinopterygii", "chondrichthyes", "mollusca",
+        "gastropoda", "annelida", "myriapoda",
+        "malacostraca", "echinodermata", "cnidaria",
+    }:
+        return "animals"
+    return "other"
+
+
 def _occurrence_date(
     observation: dict[str, Any],
     photos_by_id: dict[str, dict[str, Any]],
@@ -208,6 +224,33 @@ def build_yearbook(
         place = str(hike.get("location_name") or "Everyday")
         place_counts[place] += 1
     species = {_species_key(item["observation"]) for item in selected}
+    # Count distinct taxa once, even when they have many photographs. Prefer a
+    # classified observation if an older record lacks its iconic taxon.
+    species_groups_by_key: dict[str, str] = {}
+    for item in selected:
+        observation = item["observation"]
+        key = _species_key(observation)
+        group = _species_group(observation)
+        if key not in species_groups_by_key or species_groups_by_key[key] == "other":
+            species_groups_by_key[key] = group
+    group_counts = Counter(species_groups_by_key.values())
+    group_photos: dict[str, dict[str, Any]] = {}
+    for item in sorted(selected, key=lambda row: row["date"], reverse=True):
+        observation = item["observation"]
+        group = species_groups_by_key[_species_key(observation)]
+        photo_id = str(observation.get("photo_id") or "")
+        photo = photos_by_id.get(photo_id, {})
+        if group not in group_photos and photo_id and photo_id not in hidden and photo.get("public_url"):
+            group_photos[group] = {
+                "photo_id": photo_id, "date": item["date"].isoformat(),
+                "common_name": str(observation.get("common_name") or ""),
+                "scientific_name": str(observation.get("scientific_name") or ""),
+                "caption": str(photo.get("caption") or ""), "url": str(photo["public_url"]),
+            }
+    species_groups = [
+        {"group": group, "species_count": group_counts[group], "photo": group_photos.get(group)}
+        for group in ("plants", "animals", "fungi", "other") if group_counts[group]
+    ]
     stage_counts: Counter[str] = Counter()
     species_stage: dict[str, dict[str, Any]] = {}
     for item in selected:
@@ -246,6 +289,7 @@ def build_yearbook(
             "outing_count": len(period_hikes),
             "miles": round(sum(float(item.get("distance_miles") or 0) for item in period_hikes), 2),
             "active_seconds": sum(int(item.get("duration_seconds") or 0) for item in period_hikes),
+            "timed_hike_count": sum(int(item.get("duration_seconds") or 0) > 0 for item in period_hikes),
             "place_count": len(place_counts),
             "places": [{"name": name, "outing_count": count} for name, count in place_counts.most_common()],
             "species_count": len(species),
@@ -267,6 +311,7 @@ def build_yearbook(
         ],
         "cover": {"photo_id": cover_photo_id, "note": note[:500], "photo": next((item for item in photos if item["photo_id"] == cover_photo_id), None)},
         "hidden_photo_ids": sorted(hidden),
+        "species_groups": species_groups,
         "photos": photos,
         "hidden_photos": hidden_photos,
         "first_records": list(first_records.values()),

@@ -94,3 +94,30 @@ def test_undated_everday_records_stay_out_of_mileage_and_date_claims():
     assert result["summary"]["everyday_species_count"] == 0
     assert result["summary"]["undated_confirmed_count"] == 1
     assert not result["first_records"]
+
+
+def test_species_groups_count_distinct_taxa_and_respect_hidden_photos():
+    observations = [
+        {**obs("plant-old", observed_on="2026-01-01", taxon=1), "iconic_taxon_name": "Plantae"},
+        {**obs("plant-hidden", observed_on="2026-02-01", taxon=1), "iconic_taxon_name": "Plantae"},
+        {**obs("bird", observed_on="2026-02-01", taxon=2), "iconic_taxon_name": "Aves"},
+        {**obs("fungus", observed_on="2026-02-01", taxon=3), "iconic_taxon_name": "Fungi"},
+        obs("unknown", observed_on="2026-02-01", taxon=4),
+        {**obs("pending", observed_on="2026-02-01", taxon=5, status="pending"), "iconic_taxon_name": "Plantae"},
+    ]
+    result = build_yearbook(
+        period_type="year", period_start=date(2026, 1, 1),
+        hikes=[{"id": "a", "hike_date": "2026-01-01", "duration_seconds": 3600},
+               {"id": "b", "hike_date": "2026-02-01"}],
+        observations=observations, hidden_photo_ids=["plant-hidden"],
+        photos_by_id={item["photo_id"]: {"public_url": f"https://example.test/{item['photo_id']}"}
+                      for item in observations},
+        today=date(2026, 12, 13),
+    )
+    groups = {item["group"]: item for item in result["species_groups"]}
+    assert {key: value["species_count"] for key, value in groups.items()} == {
+        "plants": 1, "animals": 1, "fungi": 1, "other": 1,
+    }
+    assert groups["plants"]["photo"]["photo_id"] == "plant-old"
+    assert result["summary"]["timed_hike_count"] == 1
+    assert result["summary"]["active_seconds"] == 3600

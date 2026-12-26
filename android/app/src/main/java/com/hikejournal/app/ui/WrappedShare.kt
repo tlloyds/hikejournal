@@ -87,7 +87,7 @@ internal fun WrappedSharePreview(story: WrappedStory, dismiss: () -> Unit) {
                     try {
                         val uri = wrappedFile(context, "jpg") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
                         launchPreparedImageShare(context, PreparedImageShare(arrayListOf(uri),
-                            "HikeJournal Wrapped · ${story.edition.label}", 0), "Share recap", "HikeJournal Wrapped")
+                            "HikeJournal Field Notes · ${story.edition.label}", 0), "Share recap", "HikeJournal Field Notes")
                         dismiss()
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -133,7 +133,7 @@ internal fun renderWrappedPoster(context: Context, story: WrappedStory, image: B
     paint.textSkewX = -.15f
     paint.typeface = display
     paint.color = WrappedLime.toArgb()
-    canvas.drawText("Wrapped", 62f, 766f, paint)
+    canvas.drawText("Field Notes", 62f, 766f, paint)
     paint.textSkewX = 0f
     paint.typeface = brand
     story.totals.forEachIndexed { index, (value, label) ->
@@ -154,9 +154,10 @@ internal suspend fun wrappedFile(context: Context, extension: String, render: (O
     withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, "shared_hikes").apply { mkdirs() }
         directory.listFiles().orEmpty().filter {
-            it.name.startsWith("Wrapped-") && System.currentTimeMillis() - it.lastModified() > 86_400_000L
+            (it.name.startsWith("Wrapped-") || it.name.startsWith("FieldNotes-")) &&
+                System.currentTimeMillis() - it.lastModified() > 86_400_000L
         }.forEach(File::delete)
-        val file = File.createTempFile("Wrapped-", ".$extension", directory)
+        val file = File.createTempFile("FieldNotes-", ".$extension", directory)
         file.outputStream().use(render)
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
@@ -167,7 +168,7 @@ internal suspend fun shareWrappedPdf(context: Context, story: WrappedStory) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newUri(context.contentResolver, "Wrapped PDF", uri)
+            clipData = ClipData.newUri(context.contentResolver, "Field Notes PDF", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Print or share recap"))
@@ -193,7 +194,7 @@ internal fun writeWrappedPdf(context: Context, story: WrappedStory, output: Outp
             canvas.drawText(textLines(text, paint, 504f, 1).first(), 44f, y, paint)
             y += size + 7f
         }
-        line("HikeJournal Wrapped", 26f)
+        line("HikeJournal Field Notes", 26f)
         line(edition.label, 17f)
         y += 10f
         story.totals.chunked(3).forEach { row -> line(row.joinToString("   ·   ") { "${it.first} ${it.second}" }, 13f) }

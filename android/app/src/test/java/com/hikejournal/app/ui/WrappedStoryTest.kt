@@ -109,4 +109,21 @@ class WrappedStoryTest {
         assertEquals("10m", trailTime(600))
         assertEquals("36h 5m", trailTime(129900))
     }
+
+    @Test fun usesServerTimeAndAddsOnlyVisibleSpeciesPhotos() {
+        val groupPhoto = YearbookPhoto("plant", "2026-01-01", "Fern", "", "", "https://example.test/plant")
+        val data = edition.copy(
+            summary = edition.summary.copy(outingCount = 114, activeSeconds = 36000, timedHikeCount = 11, speciesCount = 737),
+            speciesGroups = listOf(YearbookSpeciesGroup("plants", 500, groupPhoto),
+                YearbookSpeciesGroup("animals", 237, null)),
+            hiddenPhotoIds = edition.hiddenPhotoIds + "plant",
+        )
+        val story = buildWrappedStory(data, listOf(hike("a"), hike("b")))
+        assertEquals(36000L, story.seconds)
+        assertEquals(11, story.timedHikes)
+        val groups = story.pages.map { it.chapter }.filterIsInstance<Chapter.SpeciesGroup>()
+        assertEquals(listOf(500, 237), groups.map { it.group.speciesCount })
+        assertNull(groups.first().group.photo)
+        assertFalse(story.pages.flatMap { it.frames }.any { it.photoId == "plant" })
+    }
 }

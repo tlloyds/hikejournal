@@ -366,17 +366,21 @@ class HikeJournalRepository:
         )
         if not normalized_ids:
             return []
-        try:
-            response = (
-                self.client.table("hike_route_imports")
-                .select("hike_id,track_geojson,started_at,updated_at")
-                .in_("hike_id", normalized_ids)
-                .order("created_at", desc=True)
-                .execute()
-            )
-            return response.data or []
-        except Exception:
-            return []
+        rows = []
+        # Keep the PostgREST URL within gateway limits for large annual editions.
+        for ids in self._chunks(normalized_ids, size=50):
+            try:
+                response = (
+                    self.client.table("hike_route_imports")
+                    .select("hike_id,track_geojson,started_at,duration_seconds,updated_at")
+                    .in_("hike_id", ids)
+                    .order("created_at", desc=True)
+                    .execute()
+                )
+                rows.extend(response.data or [])
+            except Exception:
+                return []
+        return rows
 
     def get_mobile_hike_route_import(self, hike_id: str) -> dict[str, Any] | None:
         """Read replay geometry and metadata without the duplicate PostGIS geometry."""

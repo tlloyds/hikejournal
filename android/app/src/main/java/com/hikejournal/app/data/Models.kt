@@ -582,7 +582,10 @@ data class YearbookSummary(
     val everydaySpeciesCount: Int,
     val undatedConfirmedCount: Int,
     val places: List<Pair<String, Int>>,
+    val timedHikeCount: Int? = null,
 )
+
+data class YearbookSpeciesGroup(val group: String, val speciesCount: Int, val photo: YearbookPhoto?)
 
 data class YearbookSnapshot(
     val periodType: String,
@@ -609,6 +612,7 @@ data class YearbookSnapshot(
     val monthlySequence: List<YearbookMonthSummary>,
     val guidance: String,
     val routes: List<MapRoute> = emptyList(),
+    val speciesGroups: List<YearbookSpeciesGroup> = emptyList(),
 )
 
 data class RouteOverlapSegment(
@@ -2277,7 +2281,23 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
             everydaySpeciesCount = summary.optInt("everyday_species_count"),
             undatedConfirmedCount = summary.optInt("undated_confirmed_count"),
             places = places,
+            timedHikeCount = if (summary.has("timed_hike_count")) summary.optInt("timed_hike_count") else null,
         ),
+        speciesGroups = run {
+            val rows = root.optJSONArray("species_groups") ?: JSONArray()
+            buildList {
+                repeat(rows.length()) { index ->
+                    val item = rows.optJSONObject(index) ?: return@repeat
+                    val group = item.optString("group")
+                    val count = item.optInt("species_count")
+                    val photo = item.optJSONObject("photo")?.let {
+                        YearbookPhoto(it.optString("photo_id"), it.optString("date"), it.optString("common_name"),
+                            it.optString("scientific_name"), it.optString("caption"), it.optNullableString("url").orEmpty())
+                    }
+                    if (group.isNotBlank() && count > 0) add(YearbookSpeciesGroup(group, count, photo))
+                }
+            }
+        },
         outings = outings,
         coverPhotoId = cover.optNullableString("photo_id"),
         coverNote = cover.optString("note"),

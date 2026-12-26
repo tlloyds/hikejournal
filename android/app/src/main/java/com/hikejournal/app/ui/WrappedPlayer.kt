@@ -48,6 +48,7 @@ internal fun WrappedPlayer(
     onPeriod: () -> Unit,
     onMenu: () -> Unit,
     onShare: () -> Unit,
+    onSharePage: (Int, Float) -> Unit,
 ) {
     val pager = rememberPagerState { story.pages.size }
     val scope = rememberCoroutineScope()
@@ -149,6 +150,9 @@ internal fun WrappedPlayer(
                         else Icon(Icons.Rounded.Pause, "Pause story", tint = Color.White)
                     }
                 }
+                IconButton({ onSharePage(page, if (last) 1f else progress.floatValue) }) {
+                    Icon(Icons.Rounded.IosShare, "Share this page", tint = Color.White)
+                }
                 IconButton(onMenu) { Icon(Icons.Rounded.MoreHoriz, "Recap options", tint = Color.White) }
             }
         }
@@ -168,7 +172,7 @@ internal fun WrappedPlayer(
                 Button(onShare, colors = ButtonDefaults.buttonColors(containerColor = WrappedLime, contentColor = WrappedPine)) {
                     Icon(Icons.Rounded.IosShare, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Share recap")
+                    Text("Share video")
                 }
             } else {
                 if (page == 0) {

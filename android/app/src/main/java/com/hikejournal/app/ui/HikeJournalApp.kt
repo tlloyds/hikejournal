@@ -405,6 +405,21 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
     val mapDisplayPreferences = remember(context) { MapDisplayPreferences(context) }
     val foodUsePreferences = remember(context) { FoodUsePreferences(context) }
     var showFoodUseOnPhotos by remember { mutableStateOf(foodUsePreferences.showPhotoIndicators) }
+    val wrappedPreferences = remember(context) {
+        context.applicationContext.getSharedPreferences("hikejournal_wrapped", Context.MODE_PRIVATE)
+    }
+    var showWrappedAllYear by remember { mutableStateOf(wrappedPreferences.getBoolean("all_year", false)) }
+    var today by remember { mutableStateOf(LocalDate.now()) }
+    LifecycleResumeEffect(Unit) {
+        today = LocalDate.now()
+        onPauseOrDispose { }
+    }
+    LaunchedEffect(today) {
+        val tomorrow = today.plusDays(1).atStartOfDay(java.time.ZoneId.systemDefault()).toInstant()
+        val wait = java.time.Duration.between(java.time.Instant.now(), tomorrow).toMillis()
+        delay(wait.coerceAtLeast(1_000))
+        today = LocalDate.now()
+    }
     var destination by rememberSaveable { mutableStateOf(TopDestination.Archive) }
     var editingHike by remember { mutableStateOf<Hike?>(null) }
     var trackedHikeLocationSuggestion by remember { mutableStateOf<HikeLocationSuggestion?>(null) }
@@ -1135,6 +1150,7 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     onSync = viewModel::syncNow,
                     onRetrySync = viewModel::retrySyncAttention,
                     onShowSyncAttention = { syncAttentionOpen = true },
+                    showWrapped = showWrappedAllYear || today.monthValue == 12,
                 )
             }
         }
@@ -1493,6 +1509,11 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
 
     if (settingsOpen) {
         SettingsDialog(
+            showWrappedAllYear = showWrappedAllYear,
+            onShowWrappedAllYear = {
+                wrappedPreferences.edit().putBoolean("all_year", it).apply()
+                showWrappedAllYear = it
+            },
             showFoodUseOnPhotos = showFoodUseOnPhotos,
             onShowFoodUseOnPhotos = {
                 foodUsePreferences.showPhotoIndicators = it
@@ -1777,6 +1798,7 @@ internal fun LibraryScreen(
     onSync: () -> Unit,
     onRetrySync: () -> Unit,
     onShowSyncAttention: () -> Unit,
+    showWrapped: Boolean = LocalDate.now().monthValue == 12,
 ) {
     var query by rememberSaveable { mutableStateOf("") }
     var showArchived by rememberSaveable { mutableStateOf(false) }
@@ -1834,7 +1856,7 @@ internal fun LibraryScreen(
                 }
             }
             item { LibraryActionStrip(onPlanPlaces = onPlanPlaces, onBadges = onBadges) }
-            item { WrappedEntry(onYearbook) }
+            if (showWrapped) item { WrappedEntry(onYearbook) }
             tracking?.let { active ->
                 item(key = "active-hike:${active.sessionId}") {
                     ActiveHikeRow(tracking = active, onOpen = onOpenTracking)
@@ -4508,6 +4530,8 @@ private fun PlaceBrowserDialog(
 
 @Composable
 private fun SettingsDialog(
+    showWrappedAllYear: Boolean,
+    onShowWrappedAllYear: (Boolean) -> Unit,
     showFoodUseOnPhotos: Boolean,
     onShowFoodUseOnPhotos: (Boolean) -> Unit,
     authRequired: Boolean,
@@ -4767,6 +4791,21 @@ private fun SettingsDialog(
                 ) {
                     Text("Show food-use indicators on photos", Modifier.weight(1f), color = Ink)
                     Switch(checked = showFoodUseOnPhotos, onCheckedChange = null)
+                }
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth().toggleable(
+                        value = showWrappedAllYear, role = Role.Switch, onValueChange = onShowWrappedAllYear,
+                    ).padding(vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Show Field Notes year-round", color = Ink)
+                        Text("Field Notes appear automatically in December.", color = InkMuted,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = showWrappedAllYear, onCheckedChange = null)
                 }
                 HorizontalDivider()
                 Text("Places", style = MaterialTheme.typography.titleMedium, color = Ink, modifier = Modifier.padding(top = 16.dp))
