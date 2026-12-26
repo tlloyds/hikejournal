@@ -11,6 +11,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlin.random.Random
 
 internal sealed interface Chapter {
     data object Cover : Chapter
@@ -60,6 +61,10 @@ internal data class WrappedStory(
 internal fun countText(value: Int) = String.format(Locale.US, "%,d", value)
 internal fun milesText(value: Double) = String.format(Locale.US, if (value in 0.001..0.049) "%,.2f" else "%,.1f", value)
 internal fun plural(count: Int, noun: String) = if (count == 1) noun else "${noun}s"
+internal fun speciesDisplayName(photo: YearbookPhoto): String =
+    listOf(photo.commonName, photo.scientificName).firstOrNull {
+        it.isNotBlank() && it.trim().lowercase(Locale.US) !in setOf("unknown", "unknown species", "nearby species")
+    }?.trim().orEmpty()
 internal fun trailTime(seconds: Long): String {
     val minutes = seconds / 60
     return when {
@@ -122,6 +127,7 @@ internal fun buildWrappedStory(edition: YearbookSnapshot, library: List<Hike>): 
         it.photoId !in hidden && it.url.isNotBlank() && it.url.substringBefore('?') !in hiddenUrls
     }.distinctBy { it.url.substringBefore('?') }
     val photos = visible.associateBy { it.photoId }
+    val preferredCovers = hikes.values.mapNotNull { it.coverPhotoId }.toSet() + listOfNotNull(edition.coverPhotoId)
     val cover = photos[edition.coverPhotoId] ?: visible.firstOrNull()
     val routes = (edition.routes + hikes.values.map { MapRoute(it.id, it.routeSegments) })
         .filter { it.hikeId in ids }
@@ -178,18 +184,26 @@ internal fun buildWrappedStory(edition: YearbookSnapshot, library: List<Hike>): 
                 addPage(Chapter.Place(place, visits, traces), images.firstOrNull { it.photoId !in used } ?: images.firstOrNull())
             }
         if (summary.speciesCount > 0) {
-            val firsts = edition.firstRecords.mapNotNull { photos[it.photoId] }
-            val discovery = firsts.firstOrNull { it.photoId !in used } ?: firsts.firstOrNull()
-            addPage(Chapter.Guide(discovery), discovery ?: edition.photos.mapNotNull { photos[it.photoId] }.firstOrNull())
+            val firsts = edition.firstRecords.mapNotNull { photos[it.photoId] }.filter { speciesDisplayName(it).isNotBlank() }
+            val named = observations.mapNotNull { photos[it.photoId] }.filter { speciesDisplayName(it).isNotBlank() }
+            val rank = compareByDescending<YearbookPhoto> { it.photoId in preferredCovers }.thenBy { it.photoId in used }
+            val discovery = firsts.sortedWith(
+                rank,
+            ).firstOrNull()
+            addPage(Chapter.Guide(discovery), discovery ?: named.sortedWith(rank).firstOrNull())
             edition.speciesGroups.forEach { group ->
-                val image = group.photo?.let { photos[it.photoId] }
+                val image = group.photo?.let { photos[it.photoId] }?.takeIf { speciesDisplayName(it).isNotBlank() }
                 addPage(Chapter.SpeciesGroup(group.copy(photo = image)), image)
             }
         }
         if (photoCount > 0 || visible.size > 1) {
-            val reel = covers.values.filter { it.photoId in photos }
-            val pool = if (hikePhotos != null && reel.isNotEmpty()) reel else visible
-            val frames = pool.distinctBy { it.photoId }.sortedBy { it.date }.spaced(4)
+            val pool = visible.sortedWith(compareBy<YearbookPhoto> { it.date }.thenBy { it.photoId })
+            val random = Random(edition.periodStart.hashCode())
+            val frames = if (pool.size <= 4) pool else (0 until 4).map { bucket ->
+                val start = bucket * pool.size / 4
+                val end = (bucket + 1) * pool.size / 4
+                pool[random.nextInt(start, end)]
+            }
             add(WrappedPage(Chapter.Photos, frames))
         }
         addPage(Chapter.Recap, cover)

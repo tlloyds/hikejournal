@@ -86,8 +86,9 @@ class WrappedStoryTest {
         ), hikes)
         val reel = story.pages.single { it.chapter == Chapter.Photos }.frames
         assertEquals(4, reel.size)
-        assertEquals("2026-01-01", reel.first().date)
-        assertEquals("2026-12-01", reel.last().date)
+        assertTrue(reel.first().date < "2026-04-01")
+        assertTrue(reel.last().date >= "2026-10-01")
+        assertEquals(reel, story.pages.single { it.chapter == Chapter.Photos }.frames)
         assertEquals(12, story.pages.map { it.chapter }.filterIsInstance<Chapter.Distance>().single().routes.size)
         assertEquals(6000, story.photoCount)
     }
@@ -96,7 +97,8 @@ class WrappedStoryTest {
         val story = buildWrappedStory(edition.copy(hiddenPhotoIds = listOf("hike:a")),
             listOf(hike("a").copy(coverPhotoId = null), hike("b", "https://images.example/other.jpg").copy(coverPhotoId = null)))
         val reel = story.pages.single { it.chapter == Chapter.Photos }
-        assertEquals(listOf("hike:b"), reel.frames.map { it.photoId })
+        assertTrue(reel.frames.any { it.photoId == "hike:b" })
+        assertFalse(reel.frames.any { it.photoId == "hike:a" })
     }
 
     @Test fun ignoresInvalidTracksAndDoesNotInventAMostVisitedPlace() {
@@ -139,5 +141,28 @@ class WrappedStoryTest {
         assertTrue(redacted.pages.flatMap { it.frames }.all { it.locationName.isBlank() && it.caption.isBlank() })
         assertTrue(redacted.pages.map { it.chapter }.filterIsInstance<Chapter.Trail>()
             .all { it.route == null && it.outing.locationName.isBlank() && it.outing.title == "A route to remember" })
+    }
+
+    @Test fun videoShortensHoldsWithoutCuttingTheSceneReveal() {
+        val cover = WrappedPage(Chapter.Cover)
+        val distance = WrappedPage(Chapter.Distance(emptyList()))
+        assertEquals(3_000, videoDurationMillis(cover))
+        assertEquals(4_200, videoDurationMillis(distance))
+        assertEquals(1_450f / distance.durationMillis, videoFrameProgress(distance, 1_450f), .001f)
+        assertEquals(1f, videoFrameProgress(distance, 4_200f), .001f)
+        val photos = WrappedPage(Chapter.Photos, edition.photos + edition.photos)
+        assertEquals(.25f, videoFrameProgress(photos, videoDurationMillis(photos) / 4f), .001f)
+        assertEquals(1f, videoFrameProgress(photos, videoDurationMillis(photos).toFloat()), .001f)
+    }
+
+    @Test fun speciesDiscoveryPrefersNamedCoversAndUsesScientificNamesWhenNeeded() {
+        val unnamed = YearbookPhoto("unknown", "2026-01-01", "Unknown species", "", "", "https://example.test/unknown")
+        val named = unnamed.copy(photoId = "named", commonName = "Unknown species", scientificName = "Polystichum munitum", url = "https://example.test/named")
+        val other = named.copy(photoId = "other", url = "https://example.test/other")
+        val story = buildWrappedStory(edition.copy(photos = listOf(unnamed, other, named),
+            hiddenPhotoIds = emptyList(), coverPhotoId = "named", firstRecords = emptyList()), emptyList())
+        assertEquals("named", story.pages.single { it.chapter is Chapter.Guide }.frames.single().photoId)
+        assertEquals("Polystichum munitum", speciesDisplayName(named))
+        assertEquals("", speciesDisplayName(unnamed))
     }
 }

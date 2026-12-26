@@ -209,7 +209,7 @@ internal fun WrappedScene(
                             Caption("${countText(edition.firstRecords.size)} new to your guide")
                         }
                         chapter.discovery?.let {
-                            val detail = listOf(it.commonName, it.locationName, storyDate(it.date)).filter { part -> part.isNotBlank() }.distinct()
+                            val detail = listOf(speciesDisplayName(it), it.locationName, storyDate(it.date)).filter { part -> part.isNotBlank() }.distinct()
                             if (detail.isNotEmpty()) Caption(detail.joinToString("  ·  "))
                         }
                     }
@@ -224,7 +224,7 @@ internal fun WrappedScene(
                             else -> "other species"
                         })
                         group.photo?.let {
-                            val detail = listOf(it.commonName, it.locationName, storyDate(it.date)).filter { part -> part.isNotBlank() }.distinct()
+                            val detail = listOf(speciesDisplayName(it), it.locationName, storyDate(it.date)).filter { part -> part.isNotBlank() }.distinct()
                             if (detail.isNotEmpty()) Caption(detail.joinToString("  ·  "))
                         }
                     }

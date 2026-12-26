@@ -65,9 +65,39 @@ internal fun buildFieldNotesVideoStory(story: WrappedStory, options: WrappedVide
     )
 }
 
+internal fun videoDurationMillis(page: WrappedPage): Int = when (page.chapter) {
+    Chapter.Cover -> 3_000
+    Chapter.Photos -> maxOf(4_000, page.frames.size * 1_500)
+    else -> 4_200
+}
+
+internal fun videoFrameProgress(page: WrappedPage, elapsedMillis: Float): Float {
+    val duration = videoDurationMillis(page).toFloat()
+    val elapsed = elapsedMillis.coerceIn(0f, duration)
+    if (page.chapter == Chapter.Photos && page.frames.isNotEmpty()) {
+        val videoSlot = duration / page.frames.size
+        val sceneSlot = page.durationMillis.toFloat() / page.frames.size
+        val slot = (elapsed / videoSlot).toInt().coerceAtMost(page.frames.lastIndex)
+        val within = elapsed - slot * videoSlot
+        val transition = minOf(650f, videoSlot * .6f)
+        val sceneWithin = if (slot == 0) within / videoSlot * sceneSlot else if (within < transition) {
+            within / transition * 650f
+        } else {
+            650f + (within - transition) / (videoSlot - transition) * (sceneSlot - 650f)
+        }
+        return ((slot * sceneSlot + sceneWithin) / page.durationMillis).coerceIn(0f, 1f)
+    }
+    // Keep the full entrance and route/chart drawing time. Compress the hold after it.
+    val reveal = minOf(1_450f, duration)
+    val sceneMillis = if (elapsed <= reveal) elapsed else {
+        reveal + (elapsed - reveal) / (duration - reveal) * (page.durationMillis - reveal)
+    }
+    return (sceneMillis / page.durationMillis).coerceIn(0f, 1f)
+}
+
 private fun videoFrames(story: WrappedStory): List<FieldNotesFrame> = story.pages.flatMapIndexed { index, page ->
-    val count = (page.durationMillis * VIDEO_FPS + 999) / 1000
-    List(count) { frame -> FieldNotesFrame(index, frame.toFloat() / count) }
+    val count = (videoDurationMillis(page) * VIDEO_FPS + 999) / 1000
+    List(count) { frame -> FieldNotesFrame(index, videoFrameProgress(page, frame * 1000f / VIDEO_FPS)) }
 }
 
 private suspend fun prepareSceneAssets(context: Context, story: WrappedStory): WrappedSceneAssets {
@@ -93,8 +123,8 @@ private suspend fun prepareSceneAssets(context: Context, story: WrappedStory): W
 }
 
 /**
- * Captures the very same scene used by the player. The viewport is visible while exporting
- * so Android can copy its rendered window surface. Controls are outside the captured rect.
+ * Captures the player's scene from its own window. A separate progress window covers it
+ * during export, so sharing does not replay the story for the user.
  */
 @Composable
 internal fun FieldNotesVideoCapture(
@@ -112,6 +142,8 @@ internal fun FieldNotesVideoCapture(
     var assets by remember { mutableStateOf<WrappedSceneAssets?>(null) }
     var progress by remember { mutableFloatStateOf(0f) }
     var frameIndex by remember { mutableIntStateOf(0) }
+    var currentScene by remember { mutableIntStateOf(0) }
+    var finishing by remember { mutableStateOf(false) }
     var bounds by remember { mutableStateOf<Rect?>(null) }
     val drawn = remember { Channel<Int>(Channel.CONFLATED) }
     LaunchedEffect(exportStory) {
@@ -135,20 +167,9 @@ internal fun FieldNotesVideoCapture(
             window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
         }
-        Column(Modifier.fillMaxSize().background(WrappedPine), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(
-                Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Creating Field Notes video", Modifier.weight(1f), color = Color.White)
-                TextButton(onClick = onCancel) { Text("Cancel", color = WrappedLime) }
-            }
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = WrappedLime)
-            BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(WrappedPine), contentAlignment = Alignment.Center) {
                 val ready = assets
-                if (ready == null) {
-                    Text("Preparing photos and maps…", color = Color.White)
-                } else {
+                if (ready != null) {
                     val token = frameIndex
                     val frame = plan[token]
                     val width = minOf(maxWidth, maxHeight * 9f / 16f)
@@ -170,8 +191,6 @@ internal fun FieldNotesVideoCapture(
                             progress = { frame.progress }, assets = ready)
                     }
                 }
-            }
-            Spacer(Modifier.navigationBarsPadding())
         }
         val ready = assets
         val rect = bounds
@@ -216,9 +235,12 @@ internal fun FieldNotesVideoCapture(
                             }
                             check(copied) { "The story window could not be captured." }
                             frames.send(bitmap)
+                            currentScene = plan[index].page
                             if (index % VIDEO_FPS == 0) progress = index.toFloat() / plan.size
                         }
                         frames.close()
+                        finishing = true
+                        progress = 1f
                         encoder.await()
                         available.close()
                     }
@@ -236,6 +258,33 @@ internal fun FieldNotesVideoCapture(
                 onError("Couldn’t capture the story. Please keep the app open and try again.")
             } finally {
                 if (!completed) output?.delete()
+            }
+        }
+    }
+    // PixelCopy reads the scene window only. A separate window keeps progress and controls
+    // out of the MP4 while allowing the user to cancel at any time.
+    Dialog(
+        onDismissRequest = onCancel,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window) {
+            window?.setDimAmount(0f)
+            onDispose { }
+        }
+        Box(Modifier.fillMaxSize().background(WrappedPine).safeDrawingPadding().padding(32.dp),
+            contentAlignment = Alignment.Center) {
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text("Creating your Field Notes video", color = Color.White)
+                Text(when {
+                    assets == null -> "Preparing photos and maps…"
+                    finishing -> "Finishing your video…"
+                    else -> "Rendering scene ${currentScene + 1} of ${exportStory.pages.size}"
+                }, color = Color.White.copy(alpha = .8f))
+                if (assets == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = WrappedLime)
+                else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(), color = WrappedLime)
+                Text("You can share it as soon as it’s ready. Keep HikeJournal open.", color = Color.White.copy(alpha = .7f))
+                TextButton(onClick = onCancel) { Text("Cancel", color = WrappedLime) }
             }
         }
     }
