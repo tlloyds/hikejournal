@@ -1,0 +1,112 @@
+package com.hikejournal.app.ui
+
+import com.hikejournal.app.data.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class WrappedStoryTest {
+    private val edition = parseYearbookSnapshot("""
+        {
+          "period":{"type":"year","start":"2026-01-01","label":"2026"},
+          "summary":{"outing_count":2,"miles":9.4,"place_count":1,"species_count":1,"photo_count":3},
+          "outings":[{"id":"a","title":"Pine","hike_date":"2026-02-02","distance_miles":3.2},
+                     {"id":"b","title":"Willow","hike_date":"2026-04-06","distance_miles":6.2}],
+          "routes":[{"hike_id":"a","route_segments":[[{"lat":27.1,"lng":-80},{"lat":27.6,"lng":-80.1}]]},
+                    {"hike_id":"b","route_segments":[[{"lat":27,"lng":-79},{"lat":28,"lng":-78}],
+                                                       [{"lat":27,"lng":-80},{"lat":27.1,"lng":-80}]]}],
+          "cover":{"photo_id":"hidden"},
+          "photos":[{"photo_id":"hidden","url":"https://images.example/p.jpg?old","common_name":"Pine"},
+                    {"photo_id":"visible","url":"https://images.example/b.jpg","common_name":"Willow"}],
+          "hidden_photo_ids":["hidden"],
+          "first_records":[{"photo_id":"hidden","common_name":"Pine"}],
+          "monthly_sequence":[{"year":2026,"month":2,"miles":3.2,"species_count":1},
+                              {"year":2026,"month":4,"miles":6.2,"species_count":1}]
+        }
+    """)
+    private fun hike(id: String, url: String = "https://images.example/$id.jpg") = Hike(
+        id, "Hike $id", "2026-02-02", 4.0, durationSeconds = 3600,
+        locationName = "", notes = "", isArchived = false, coverUrl = url, coverPhotoId = "cover-$id",
+        photoCount = 25, speciesCount = 3,
+    )
+
+    @Test fun matchesOnlyThisEditionsHikesAndKeepsDistinctCounts() {
+        val story = buildWrappedStory(edition, listOf(hike("a"), hike("b"), hike("c")))
+        val chapters = story.pages.map { it.chapter }
+        val trail = chapters.filterIsInstance<Chapter.Trail>().single()
+        assertEquals(2, trail.route!!.segments.size)
+        assertEquals("Willow", trail.outing.title)
+        assertTrue(trail.longest)
+        assertEquals(50, story.photoCount)
+        assertEquals(7200L, story.seconds)
+        assertEquals(1, story.summary.speciesCount)
+        assertEquals(4, chapters.filterIsInstance<Chapter.Peak>().single().month.month)
+        assertFalse(story.gallery.any { it.photoId == "cover-c" })
+        assertEquals(Chapter.Recap, chapters.last())
+        assertEquals("2 hikes on Mondays", chapters.filterIsInstance<Chapter.Time>().single().favoriteDay)
+    }
+
+    @Test fun neverShowsHiddenImageThroughNewSignedUrlOrDiscovery() {
+        val story = buildWrappedStory(edition, listOf(hike("a", "https://images.example/p.jpg?new")))
+        assertEquals("visible", story.cover?.photoId)
+        assertFalse(story.pages.flatMap { it.frames }.any { it.url.contains("p.jpg") })
+        assertNull(story.pages.map { it.chapter }.filterIsInstance<Chapter.Guide>().single().discovery)
+        assertEquals(3, story.photoCount)
+        assertEquals("field guide photos", story.photoLabel)
+    }
+
+    @Test fun preservesLocalCoverAndHiddenPhotosWhenRefreshingUneditedResponse() {
+        val edits = YearbookEdits("cover-a", listOf("hidden", "cover-b"), "Rain")
+        val refreshed = YearbookEdits.decode(edits.encode()).applyTo(edition)
+        val story = buildWrappedStory(refreshed, listOf(hike("a"), hike("b", "https://images.example/other.jpg")))
+        assertEquals("cover-a", story.cover?.photoId)
+        assertEquals("Rain", refreshed.coverNote)
+        assertFalse(story.pages.flatMap { it.frames }.any { it.photoId in edits.hidden })
+        assertEquals(YearbookEdits(null, listOf("hidden"), "Rain"), edits.forServer(edition))
+    }
+
+    @Test fun emptyMonthDoesNotPlayAndPhotoOnlyMonthOmitsTrailChapters() {
+        val empty = parseYearbookSnapshot("""{"period":{"type":"month","start":"2024-02-01"}}""")
+        assertTrue(buildWrappedStory(empty, listOf(hike("a"))).pages.isEmpty())
+        val photos = empty.copy(summary = empty.summary.copy(photoCount = 2, speciesCount = 1), photos = edition.photos)
+        val story = buildWrappedStory(photos, emptyList())
+        assertEquals(listOf(Chapter.Cover, Chapter.Guide(null), Chapter.Photos, Chapter.Recap), story.pages.map { it.chapter })
+        assertEquals(2, story.totals.size)
+        assertEquals("February 2024", periodName(empty.periodType, empty.periodStart))
+    }
+
+    @Test fun largeYearKeepsFourPhotosAcrossTheYearAndBoundsRouteDrawing() {
+        val outings = List(240) { index ->
+            edition.outings.first().copy(id = index.toString(), date = "2026-%02d-01".format(java.util.Locale.US, index / 20 + 1))
+        }
+        val hikes = outings.map { hike(it.id).copy(hikeDate = it.date) }
+        val story = buildWrappedStory(edition.copy(
+            summary = edition.summary.copy(outingCount = outings.size),
+            outings = outings,
+            routes = outings.map { edition.routes.first().copy(hikeId = it.id) },
+        ), hikes)
+        val reel = story.pages.single { it.chapter == Chapter.Photos }.frames
+        assertEquals(4, reel.size)
+        assertEquals("2026-01-01", reel.first().date)
+        assertEquals("2026-12-01", reel.last().date)
+        assertEquals(12, story.pages.map { it.chapter }.filterIsInstance<Chapter.Distance>().single().routes.size)
+        assertEquals(6000, story.photoCount)
+    }
+
+    @Test fun hiddenAutoCoverDoesNotSuppressOtherIdentifiableCovers() {
+        val story = buildWrappedStory(edition.copy(hiddenPhotoIds = listOf("hike:a")),
+            listOf(hike("a").copy(coverPhotoId = null), hike("b", "https://images.example/other.jpg").copy(coverPhotoId = null)))
+        val reel = story.pages.single { it.chapter == Chapter.Photos }
+        assertEquals(listOf("hike:b"), reel.frames.map { it.photoId })
+    }
+
+    @Test fun ignoresInvalidTracksAndDoesNotInventAMostVisitedPlace() {
+        val invalid = listOf(RoutePoint(200.0, 1.0), RoutePoint(3.0, Double.NaN))
+        val story = buildWrappedStory(edition.copy(routes = listOf(MapRoute("a", listOf(invalid)))), emptyList())
+        val chapters = story.pages.map { it.chapter }
+        assertNull(chapters.filterIsInstance<Chapter.Trail>().single().route)
+        assertFalse(chapters.any { it is Chapter.Time || it is Chapter.Place })
+        assertEquals("59s", trailTime(59))
+        assertEquals("10m", trailTime(600))
+        assertEquals("36h 5m", trailTime(129900))
+    }
+}

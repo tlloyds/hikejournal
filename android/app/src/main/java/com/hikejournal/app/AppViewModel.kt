@@ -71,6 +71,7 @@ import com.hikejournal.app.data.ResearchQuestion
 import com.hikejournal.app.data.BlindSpotsSnapshot
 import com.hikejournal.app.data.BlindSpotSuggestion
 import com.hikejournal.app.data.TrailMedalHistory
+import com.hikejournal.app.data.YearbookEdits
 import com.hikejournal.app.data.YearbookSnapshot
 import com.hikejournal.app.data.BotanicalAtlasSnapshot
 import com.hikejournal.app.data.PersonalCoverage
@@ -1642,16 +1643,23 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private var yearbookLoad: Job? = null
+
     fun loadYearbook(periodType: String, periodStart: String) {
-        val cached = repository.cachedYearbook(periodType, periodStart)
-        _state.update { it.copy(yearbook = cached ?: it.yearbook, isYearbookLoading = true) }
-        viewModelScope.launch {
-            val result = runCatching { repository.loadYearbook(periodType, periodStart) }
-            _state.update { current ->
-                result.fold(
-                    onSuccess = { snapshot -> current.copy(yearbook = snapshot ?: current.yearbook, isYearbookLoading = false) },
-                    onFailure = { current.copy(yearbook = cached ?: current.yearbook, isYearbookLoading = false, error = "Yearbook is unavailable. Try again when connected.") },
-                )
+        yearbookLoad?.cancel()
+        val owner = _state.value.authAccount?.subject
+        _state.update { state ->
+            val same = state.yearbook?.takeIf { it.periodType == periodType && it.periodStart == periodStart }
+            state.copy(yearbook = same, isYearbookLoading = true)
+        }
+        yearbookLoad = viewModelScope.launch {
+            val cached = repository.cachedYearbook(periodType, periodStart)
+            if (_state.value.authAccount?.subject != owner) return@launch
+            if (cached != null) _state.update { it.copy(yearbook = cached) }
+            val fresh = runCatching { repository.loadYearbook(periodType, periodStart) }.getOrNull()
+            ensureActive()
+            if (_state.value.authAccount?.subject == owner) {
+                _state.update { it.copy(yearbook = fresh ?: it.yearbook, isYearbookLoading = false) }
             }
         }
     }
@@ -1662,11 +1670,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         hiddenPhotoIds: List<String>,
         note: String,
     ) {
-        viewModelScope.launch {
-            runCatching { repository.saveYearbookEdits(snapshot, coverPhotoId, hiddenPhotoIds, note) }
-                .onSuccess { updated -> _state.update { it.copy(yearbook = updated) } }
-                .onFailure { error -> _state.update { it.copy(error = error.userMessage()) } }
-        }
+        yearbookLoad?.cancel()
+        val edits = YearbookEdits(coverPhotoId, hiddenPhotoIds.distinct(), note.take(500))
+        _state.update { it.copy(yearbook = edits.applyTo(snapshot), isYearbookLoading = false) }
+        viewModelScope.launch { repository.saveYearbookEdits(snapshot, edits) }
     }
 
     fun loadSpeciesDiscovery(force: Boolean = false) {

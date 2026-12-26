@@ -608,6 +608,7 @@ data class YearbookSnapshot(
     val openQuestions: List<YearbookRecord>,
     val monthlySequence: List<YearbookMonthSummary>,
     val guidance: String,
+    val routes: List<MapRoute> = emptyList(),
 )
 
 data class RouteOverlapSegment(
@@ -1157,8 +1158,9 @@ private fun parseHikeLocation(item: JSONObject): HikeLocation = HikeLocation(
 
 fun parseHike(json: String): Hike = parseHike(JSONObject(json))
 
-internal fun parseMapRoutes(json: String): List<MapRoute> {
-    val routes = JSONArray(json)
+internal fun parseMapRoutes(json: String): List<MapRoute> = parseMapRoutes(JSONArray(json))
+
+private fun parseMapRoutes(routes: JSONArray): List<MapRoute> {
     return List(routes.length()) { routeIndex ->
         val route = routes.getJSONObject(routeIndex)
         val segments = route.optJSONArray("route_segments") ?: JSONArray()
@@ -2181,7 +2183,7 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
                 commonName = item.optString("common_name"),
                 scientificName = item.optString("scientific_name"),
                 caption = item.optString("caption"),
-                url = item.optString("url"),
+                url = item.optNullableString("url").orEmpty(),
             )
             if (photo.photoId.isNotBlank()) add(photo)
         }
@@ -2224,7 +2226,7 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
                 id = item.optString("id"),
                 title = item.optString("title", "Untitled outing"),
                 date = item.optString("hike_date"),
-                distanceMiles = item.optDouble("distance_miles"),
+                distanceMiles = item.optNullableDouble("distance_miles") ?: 0.0,
                 durationSeconds = item.optLong("duration_seconds"),
                 locationName = item.optString("location_name"),
                 isArchived = item.optBoolean("is_archived"),
@@ -2242,11 +2244,12 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
     val sequence = buildList {
         repeat(sequenceRows.length()) { index ->
             val item = sequenceRows.optJSONObject(index) ?: return@repeat
+            if (item.optInt("month") !in 1..12) return@repeat
             add(YearbookMonthSummary(
                 year = item.optInt("year"),
                 month = item.optInt("month"),
                 outingCount = item.optInt("outing_count"),
-                miles = item.optDouble("miles"),
+                miles = item.optNullableDouble("miles") ?: 0.0,
                 speciesCount = item.optInt("species_count"),
                 photoCount = item.optInt("photo_count"),
             ))
@@ -2266,7 +2269,7 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
         isComplete = period.optBoolean("is_complete", true),
         summary = YearbookSummary(
             outingCount = summary.optInt("outing_count"),
-            miles = summary.optDouble("miles"),
+            miles = summary.optNullableDouble("miles") ?: 0.0,
             activeSeconds = summary.optLong("active_seconds"),
             placeCount = summary.optInt("place_count"),
             speciesCount = summary.optInt("species_count"),
@@ -2278,7 +2281,7 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
         outings = outings,
         coverPhotoId = cover.optNullableString("photo_id"),
         coverNote = cover.optString("note"),
-        hiddenPhotoIds = List(hiddenRows.length()) { hiddenRows.optString(it) },
+        hiddenPhotoIds = (List(hiddenRows.length()) { hiddenRows.optString(it) } + hiddenPhotos.map { it.photoId }).distinct(),
         photos = photos,
         hiddenPhotos = hiddenPhotos,
         firstRecords = records("first_records"),
@@ -2312,6 +2315,7 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
         milestones = records("milestones"),
         openQuestions = records("open_questions"),
         monthlySequence = sequence,
+        routes = root.optJSONArray("routes")?.let(::parseMapRoutes).orEmpty(),
         guidance = root.optString("guidance"),
     )
 }

@@ -119,6 +119,7 @@ internal suspend fun captureSatelliteRouteMap(
     routeSegments: List<List<RoutePoint>>,
     width: Int = 968,
     height: Int = 555,
+    verticalPaddingFraction: Float = 0f,
 ): Bitmap? {
     val usableSegments = routeSegments.map { segment ->
         segment.filter { it.latitude.isFinite() && it.longitude.isFinite() }
@@ -129,6 +130,7 @@ internal suspend fun captureSatelliteRouteMap(
         withContext(Dispatchers.Main.immediate) {
             try {
                 MapLibre.getInstance(context.applicationContext)
+                val verticalPadding = maxOf(28, (height * verticalPaddingFraction).toInt())
                 val options = MapSnapshotter.Options(width, height)
                     .withStyleBuilder(Style.Builder().fromJson(styleJson))
                     .withRegion(
@@ -137,7 +139,7 @@ internal suspend fun captureSatelliteRouteMap(
                             .include(LatLng(bounds.south, bounds.west))
                             .build(),
                     )
-                    .withPadding(28, 28, 28, 28)
+                    .withPadding(28, verticalPadding, 28, verticalPadding)
                     .withLogo(false)
                     .withAttribution(false)
                 suspendCancellableCoroutine { continuation ->

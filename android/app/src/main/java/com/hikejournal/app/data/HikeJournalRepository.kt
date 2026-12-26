@@ -3,6 +3,7 @@ package com.hikejournal.app.data
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import androidx.core.content.edit
 import com.hikejournal.app.BuildConfig
 import com.hikejournal.app.data.local.OfflineDatabase
 import com.hikejournal.app.tracking.TrackingRepository
@@ -10,6 +11,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -269,7 +271,10 @@ class HikeJournalRepository(context: Context) {
                 cached.isLocalDraft -> hikes.putIfAbsent(cached.hike.id, cached.hike)
                 cached.hike.id in hikes -> {
                     hikes[cached.hike.id] = restoreMatchingCachedCover(
-                        archive = hikes.getValue(cached.hike.id),
+                        // Library summaries omit the recorded time carried by route details.
+                        archive = hikes.getValue(cached.hike.id).let { summary ->
+                            summary.copy(durationSeconds = summary.durationSeconds ?: cached.hike.durationSeconds)
+                        },
                         detail = cached.hike,
                     )
                 }
@@ -491,99 +496,67 @@ class HikeJournalRepository(context: Context) {
         }
     }
 
-    fun cachedYearbook(periodType: String, periodStart: String): YearbookSnapshot? =
-        inatUpdatePreferences.getString(yearbookKey(periodType, periodStart), null)?.let { raw ->
-            runCatching { parseYearbookSnapshot(raw) }.getOrNull()
-        }
+    private val yearbookSync = Mutex()
 
-    suspend fun loadYearbook(periodType: String, periodStart: String): YearbookSnapshot? {
-        val cached = cachedYearbook(periodType, periodStart)
-        if (api.authAccount == null) return cached
-        val pendingKey = yearbookPendingKey(periodType, periodStart)
-        val pending = inatUpdatePreferences.getString(pendingKey, null)
-        if (pending != null) {
-            runCatching {
-                val row = JSONObject(pending)
-                api.saveYearbookEditsJson(
-                    periodType = periodType,
-                    periodStart = periodStart,
-                    coverPhotoId = row.optString("cover_photo_id").takeIf { !row.isNull("cover_photo_id") && it.isNotBlank() && it != "null" },
-                    hiddenPhotoIds = row.optJSONArray("hidden_photo_ids")?.let { values ->
-                        List(values.length()) { values.optString(it) }
-                    }.orEmpty(),
-                    note = row.optString("note"),
-                )
-            }.onSuccess { inatUpdatePreferences.edit().remove(pendingKey).apply() }
-        }
-        return try {
-            api.getYearbookJson(periodType, periodStart).also {
-                inatUpdatePreferences.edit().putString(yearbookKey(periodType, periodStart), it).apply()
-            }.let(::parseYearbookSnapshot)
-        } catch (error: Exception) {
-            if (error is kotlinx.coroutines.CancellationException) throw error
-            cached
+    private fun readEdition(raw: String, key: String, pendingKey: String): YearbookSnapshot {
+        val snapshot = parseYearbookSnapshot(raw)
+        val edits = inatUpdatePreferences.getString("$key:edits", null)
+            ?: inatUpdatePreferences.getString(pendingKey, null)
+            ?: return snapshot
+        return YearbookEdits.decode(edits).applyTo(snapshot)
+    }
+
+    suspend fun cachedYearbook(periodType: String, periodStart: String): YearbookSnapshot? {
+        val key = yearbookKey(periodType, periodStart)
+        val pending = yearbookPendingKey(periodType, periodStart)
+        return withContext(Dispatchers.IO) {
+            inatUpdatePreferences.getString(key, null)?.let { raw ->
+                runCatching { readEdition(raw, key, pending) }.getOrNull()
+            }
         }
     }
 
-    suspend fun saveYearbookEdits(
-        snapshot: YearbookSnapshot,
-        coverPhotoId: String?,
-        hiddenPhotoIds: List<String>,
-        note: String,
-    ): YearbookSnapshot {
-        val hidden = hiddenPhotoIds.distinct()
-        val pendingKey = yearbookPendingKey(snapshot.periodType, snapshot.periodStart)
-        val body = JSONObject()
-            .put("cover_photo_id", coverPhotoId ?: JSONObject.NULL)
-            .put("hidden_photo_ids", JSONArray(hidden))
-            .put("note", note.take(500))
-        // Commit the offline edit before attempting the request, so a process exit
-        // cannot lose the user's editorial changes.
-        inatUpdatePreferences.edit().putString(pendingKey, body.toString()).commit()
-        val allPhotos = (snapshot.photos + snapshot.hiddenPhotos).distinctBy { it.photoId }
-        val visiblePhotos = allPhotos.filterNot { it.photoId in hidden }
-        val hiddenPhotos = allPhotos.filter { it.photoId in hidden }
-        val effectiveCover = coverPhotoId?.takeIf { id -> visiblePhotos.any { it.photoId == id } }
-            ?: visiblePhotos.firstOrNull()?.photoId
-        val edited = snapshot.copy(
-            coverPhotoId = effectiveCover,
-            coverNote = note.take(500),
-            hiddenPhotoIds = hidden,
-            photos = visiblePhotos,
-            hiddenPhotos = hiddenPhotos,
-        )
-        fun photoJson(photo: YearbookPhoto) = JSONObject()
-            .put("photo_id", photo.photoId)
-            .put("date", photo.date)
-            .put("common_name", photo.commonName)
-            .put("scientific_name", photo.scientificName)
-            .put("caption", photo.caption)
-            .put("url", photo.url)
-        inatUpdatePreferences.getString(yearbookKey(snapshot.periodType, snapshot.periodStart), null)?.let { raw ->
-            runCatching {
-                val root = JSONObject(raw)
-                val cover = JSONObject()
-                    .put("photo_id", effectiveCover ?: JSONObject.NULL)
-                    .put("note", note.take(500))
-                    .put("photo", visiblePhotos.firstOrNull { it.photoId == effectiveCover }?.let(::photoJson) ?: JSONObject.NULL)
-                root.put("cover", cover)
-                    .put("hidden_photo_ids", JSONArray(hidden))
-                    .put("photos", JSONArray().apply { visiblePhotos.forEach { put(photoJson(it)) } })
-                    .put("hidden_photos", JSONArray().apply { hiddenPhotos.forEach { put(photoJson(it)) } })
-                inatUpdatePreferences.edit().putString(yearbookKey(snapshot.periodType, snapshot.periodStart), root.toString()).apply()
-            }
+    suspend fun loadYearbook(periodType: String, periodStart: String): YearbookSnapshot? {
+        if (api.authAccount == null) return null
+        val key = yearbookKey(periodType, periodStart)
+        val pending = yearbookPendingKey(periodType, periodStart)
+        syncYearbookEdits(periodType, periodStart, key, pending)
+        val raw = api.getYearbookJson(periodType, periodStart)
+        return withContext(Dispatchers.IO) {
+            val snapshot = readEdition(raw, key, pending)
+            if (key != yearbookKey(periodType, periodStart)) return@withContext null
+            inatUpdatePreferences.edit { putString(key, raw) }
+            snapshot
         }
-        return runCatching {
-            api.saveYearbookEditsJson(snapshot.periodType, snapshot.periodStart, effectiveCover, hidden, note)
-            val refreshed = api.getYearbookJson(snapshot.periodType, snapshot.periodStart)
-            inatUpdatePreferences.edit()
-                .putString(yearbookKey(snapshot.periodType, snapshot.periodStart), refreshed)
-                .remove(pendingKey)
-                .apply()
-            parseYearbookSnapshot(refreshed)
-        }.getOrElse { error ->
-            if (error is kotlinx.coroutines.CancellationException) throw error
-            edited
+    }
+
+    internal suspend fun saveYearbookEdits(snapshot: YearbookSnapshot, edits: YearbookEdits) {
+        val key = yearbookKey(snapshot.periodType, snapshot.periodStart)
+        val pending = yearbookPendingKey(snapshot.periodType, snapshot.periodStart)
+        inatUpdatePreferences.edit {
+            putString("$key:edits", edits.encode())
+            putString(pending, edits.forServer(snapshot).encode())
+        }
+        syncYearbookEdits(snapshot.periodType, snapshot.periodStart, key, pending)
+    }
+
+    private suspend fun syncYearbookEdits(type: String, start: String, key: String, pending: String) {
+        yearbookSync.withLock {
+            if (key != yearbookKey(type, start) || api.authAccount == null) return
+            val raw = inatUpdatePreferences.getString(pending, null) ?: return
+            if (!inatUpdatePreferences.contains("$key:edits")) {
+                inatUpdatePreferences.edit { putString("$key:edits", raw) }
+            }
+            try {
+                val edits = YearbookEdits.decode(raw)
+                api.saveYearbookEditsJson(type, start, edits.cover, edits.hidden, edits.note)
+                if (inatUpdatePreferences.getString(pending, null) == raw) {
+                    inatUpdatePreferences.edit { remove(pending) }
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                // Keep the local edit and retry on the next open.
+            }
         }
     }
 

@@ -414,9 +414,9 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
     var placeBrowserOpen by remember { mutableStateOf(false) }
     var badgesOpen by remember { mutableStateOf(false) }
     var yearbookOpen by rememberSaveable { mutableStateOf(false) }
-    var yearbookPeriodType by rememberSaveable { mutableStateOf("month") }
+    var yearbookPeriodType by rememberSaveable { mutableStateOf("year") }
     var yearbookPeriodStart by rememberSaveable {
-        mutableStateOf(java.time.LocalDate.now().withDayOfMonth(1).minusMonths(1).toString())
+        mutableStateOf(java.time.LocalDate.now().withDayOfYear(1).toString())
     }
     var comparisonBaseHike by remember { mutableStateOf<Hike?>(null) }
     var selectedPhoto by remember { mutableStateOf<Photo?>(null) }
@@ -593,7 +593,7 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
     BackHandler(
         enabled = (trackingVisible && activeTracking != null) || hikeMapRequest != null || selectedPhoto != null || syncAttentionOpen || settingsOpen || placeBrowserOpen ||
             pendingUpload.isNotEmpty() ||
-            pendingHikeDelete != null || createEntryOpen || creatingHike || editingHike != null || badgesOpen || state.journal != null ||
+            pendingHikeDelete != null || createEntryOpen || creatingHike || editingHike != null || badgesOpen || yearbookOpen || state.journal != null ||
             state.speciesDetail != null || state.isSpeciesDetailLoading || state.questMapQuest != null ||
             state.botanicalAtlas != null || state.personalCoverage != null ||
             state.longitudinalDestination != null,
@@ -949,9 +949,11 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                     periodType = yearbookPeriodType,
                     periodStart = yearbookPeriodStart,
                     snapshot = state.yearbook,
+                    hikes = state.hikes,
                     loading = state.isYearbookLoading,
                     onBack = { yearbookOpen = false },
                     onPeriodChange = { type, start ->
+                        if (type == yearbookPeriodType && start == yearbookPeriodStart) viewModel.loadYearbook(type, start)
                         yearbookPeriodType = type
                         yearbookPeriodStart = start
                     },
@@ -1126,9 +1128,8 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
                         viewModel.loadBadgeProgress()
                     },
                     onYearbook = {
-                        val lastMonth = java.time.LocalDate.now().withDayOfMonth(1).minusMonths(1)
-                        yearbookPeriodType = "month"
-                        yearbookPeriodStart = lastMonth.toString()
+                        yearbookPeriodType = "year"
+                        yearbookPeriodStart = java.time.LocalDate.now().withDayOfYear(1).toString()
                         yearbookOpen = true
                     },
                     onSync = viewModel::syncNow,
@@ -1833,22 +1834,7 @@ internal fun LibraryScreen(
                 }
             }
             item { LibraryActionStrip(onPlanPlaces = onPlanPlaces, onBadges = onBadges) }
-            item {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Column {
-                        Text("JOURNAL YEARBOOK", style = MaterialTheme.typography.labelSmall, color = Moss)
-                        Text("Last month, in the field", style = MaterialTheme.typography.bodyMedium, color = Ink)
-                    }
-                    TextButton(onClick = onYearbook) {
-                        Text("Open edition", color = Moss)
-                        Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, tint = Moss, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
+            item { WrappedEntry(onYearbook) }
             tracking?.let { active ->
                 item(key = "active-hike:${active.sessionId}") {
                     ActiveHikeRow(tracking = active, onOpen = onOpenTracking)
