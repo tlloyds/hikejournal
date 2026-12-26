@@ -242,7 +242,8 @@ def build_yearbook(
         if key not in species_groups_by_key or species_groups_by_key[key] == "other":
             species_groups_by_key[key] = group
     group_counts = Counter(species_groups_by_key.values())
-    group_photos: dict[str, dict[str, Any]] = {}
+    group_photos: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    group_photo_ids: set[str] = set()
 
     def photo_rank(item: dict[str, Any]) -> tuple[bool, bool, date]:
         observation = item["observation"]
@@ -256,16 +257,19 @@ def build_yearbook(
         group = species_groups_by_key[_species_key(observation)]
         photo_id = str(observation.get("photo_id") or "")
         photo = photos_by_id.get(photo_id, {})
-        if photo_rank(item)[0] and group not in group_photos and photo_id and photo_id not in hidden and photo.get("public_url"):
-            group_photos[group] = {
+        if (photo_rank(item)[0] and len(group_photos[group]) < 12 and photo_id
+                and photo_id not in hidden and photo_id not in group_photo_ids and photo.get("public_url")):
+            group_photo_ids.add(photo_id)
+            group_photos[group].append({
                 "photo_id": photo_id, "date": item["date"].isoformat(),
                 "common_name": str(observation.get("common_name") or ""),
                 "scientific_name": str(observation.get("scientific_name") or ""),
                 "caption": str(photo.get("caption") or ""), "url": str(photo["public_url"]),
                 "location_name": photo_location(observation, photo),
-            }
+            })
     species_groups = [
-        {"group": group, "species_count": group_counts[group], "photo": group_photos.get(group)}
+        {"group": group, "species_count": group_counts[group],
+         "photo": next(iter(group_photos[group]), None), "photos": group_photos[group]}
         for group in ("plants", "animals", "fungi", "other") if group_counts[group]
     ]
     stage_counts: Counter[str] = Counter()

@@ -145,3 +145,22 @@ def test_species_group_prefers_named_selected_covers_then_recent_named_photos():
 
     assert group_photo() == "cover"
     assert group_photo(("cover",)) == "recent"
+
+
+def test_species_group_returns_ranked_unique_visible_alternatives():
+    observations = [
+        {**obs("cover", hike_id="h", observed_on="2026-01-01"), "iconic_taxon_name": "Fungi"},
+        {**obs("recent", observed_on="2026-03-01"), "iconic_taxon_name": "Fungi"},
+        {**obs("hidden", observed_on="2026-04-01"), "iconic_taxon_name": "Fungi"},
+        {**obs("recent", observed_on="2026-03-01"), "iconic_taxon_name": "Fungi"},
+    ]
+    result = build_yearbook(
+        period_type="year", period_start=date(2026, 1, 1),
+        hikes=[{"id": "h", "hike_date": "2026-01-01", "cover_photo_id": "cover"}],
+        observations=observations, hidden_photo_ids=["hidden"],
+        photos_by_id={item["photo_id"]: {"public_url": f"https://example.test/{item['photo_id']}"}
+                      for item in observations}, today=date(2026, 12, 13),
+    )
+    group = result["species_groups"][0]
+    assert group["photo"]["photo_id"] == "cover"
+    assert [photo["photo_id"] for photo in group["photos"]] == ["cover", "recent"]

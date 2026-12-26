@@ -586,7 +586,12 @@ data class YearbookSummary(
     val timedHikeCount: Int? = null,
 )
 
-data class YearbookSpeciesGroup(val group: String, val speciesCount: Int, val photo: YearbookPhoto?)
+data class YearbookSpeciesGroup(
+    val group: String,
+    val speciesCount: Int,
+    val photo: YearbookPhoto?,
+    val photos: List<YearbookPhoto> = emptyList(),
+)
 
 data class YearbookSnapshot(
     val periodType: String,
@@ -2292,12 +2297,18 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
                     val item = rows.optJSONObject(index) ?: return@repeat
                     val group = item.optString("group")
                     val count = item.optInt("species_count")
-                    val photo = item.optJSONObject("photo")?.let {
+                    fun groupPhoto(it: JSONObject): YearbookPhoto =
                         YearbookPhoto(it.optString("photo_id"), it.optString("date"), it.optString("common_name"),
                             it.optString("scientific_name"), it.optString("caption"), it.optNullableString("url").orEmpty(),
                             it.optNullableString("location_name").orEmpty())
+                    val photo = item.optJSONObject("photo")?.let(::groupPhoto)
+                    val candidates = item.optJSONArray("photos") ?: JSONArray()
+                    val photos = buildList {
+                        repeat(candidates.length()) { index ->
+                            candidates.optJSONObject(index)?.let { add(groupPhoto(it)) }
+                        }
                     }
-                    if (group.isNotBlank() && count > 0) add(YearbookSpeciesGroup(group, count, photo))
+                    if (group.isNotBlank() && count > 0) add(YearbookSpeciesGroup(group, count, photo, photos))
                 }
             }
         },

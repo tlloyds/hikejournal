@@ -96,9 +96,9 @@ class WrappedStoryTest {
     @Test fun hiddenAutoCoverDoesNotSuppressOtherIdentifiableCovers() {
         val story = buildWrappedStory(edition.copy(hiddenPhotoIds = listOf("hike:a")),
             listOf(hike("a").copy(coverPhotoId = null), hike("b", "https://images.example/other.jpg").copy(coverPhotoId = null)))
-        val reel = story.pages.single { it.chapter == Chapter.Photos }
-        assertTrue(reel.frames.any { it.photoId == "hike:b" })
-        assertFalse(reel.frames.any { it.photoId == "hike:a" })
+        val frames = story.pages.flatMap { it.frames }
+        assertTrue(frames.any { it.photoId == "hike:b" })
+        assertFalse(frames.any { it.photoId == "hike:a" })
     }
 
     @Test fun ignoresInvalidTracksAndDoesNotInventAMostVisitedPlace() {
@@ -155,14 +155,52 @@ class WrappedStoryTest {
         assertEquals(1f, videoFrameProgress(photos, videoDurationMillis(photos).toFloat()), .001f)
     }
 
-    @Test fun speciesDiscoveryPrefersNamedCoversAndUsesScientificNamesWhenNeeded() {
+    @Test fun speciesDiscoveryUsesAnUnusedNamedPhotoAndScientificNamesWhenNeeded() {
         val unnamed = YearbookPhoto("unknown", "2026-01-01", "Unknown species", "", "", "https://example.test/unknown")
         val named = unnamed.copy(photoId = "named", commonName = "Unknown species", scientificName = "Polystichum munitum", url = "https://example.test/named")
         val other = named.copy(photoId = "other", url = "https://example.test/other")
         val story = buildWrappedStory(edition.copy(photos = listOf(unnamed, other, named),
             hiddenPhotoIds = emptyList(), coverPhotoId = "named", firstRecords = emptyList()), emptyList())
-        assertEquals("named", story.pages.single { it.chapter is Chapter.Guide }.frames.single().photoId)
+        assertEquals("named", story.cover?.photoId)
+        assertEquals("other", story.pages.single { it.chapter is Chapter.Guide }.frames.single().photoId)
         assertEquals("Polystichum munitum", speciesDisplayName(named))
         assertEquals("", speciesDisplayName(unnamed))
+    }
+
+    @Test fun speciesOverviewAndGroupsUseDifferentPhotos() {
+        val cover = YearbookPhoto("cover", "2026-01-01", "Pine", "", "", "https://example.test/cover")
+        val fungus = cover.copy(photoId = "fungus", commonName = "Morel", url = "https://example.test/fungus")
+        val overview = cover.copy(photoId = "overview", commonName = "Fern", url = "https://example.test/overview")
+        val data = edition.copy(
+            summary = edition.summary.copy(outingCount = 0, miles = 0.0, activeSeconds = 0, timedHikeCount = 0),
+            outings = emptyList(), routes = emptyList(), monthlySequence = emptyList(),
+            photos = listOf(cover, fungus, overview), hiddenPhotoIds = emptyList(), coverPhotoId = "cover",
+            firstRecords = listOf(edition.firstRecords.first().copy(photoId = "fungus"),
+                edition.firstRecords.first().copy(photoId = "overview")),
+            speciesGroups = listOf(YearbookSpeciesGroup("fungi", 1, fungus, listOf(fungus))),
+        )
+        val story = buildWrappedStory(data, emptyList())
+        val guide = story.pages.single { it.chapter is Chapter.Guide }
+        val group = story.pages.single { it.chapter is Chapter.SpeciesGroup }
+        assertEquals("overview", guide.frames.single().photoId)
+        assertEquals("fungus", group.frames.single().photoId)
+        val ids = story.pages.flatMap { it.frames }.map { it.photoId }
+        assertEquals(ids.distinct(), ids)
+    }
+
+    @Test fun groupUsesAnAlternateWhenItsFirstPhotoIsAlreadyUsed() {
+        val cover = YearbookPhoto("cover", "2026-01-01", "Morel", "", "", "https://example.test/cover")
+        val alternate = cover.copy(photoId = "alternate", url = "https://example.test/alternate")
+        val data = edition.copy(
+            summary = edition.summary.copy(outingCount = 0, miles = 0.0, activeSeconds = 0, timedHikeCount = 0),
+            outings = emptyList(), routes = emptyList(), monthlySequence = emptyList(),
+            photos = listOf(cover, alternate), hiddenPhotoIds = emptyList(), coverPhotoId = "cover",
+            speciesGroups = listOf(YearbookSpeciesGroup("fungi", 1, cover, listOf(cover, alternate))),
+        )
+        val story = buildWrappedStory(data, emptyList())
+        assertEquals("alternate", story.pages.single { it.chapter is Chapter.SpeciesGroup }.frames.single().photoId)
+        val single = buildWrappedStory(data.copy(photos = listOf(cover),
+            speciesGroups = listOf(YearbookSpeciesGroup("fungi", 1, cover))), emptyList())
+        assertTrue(single.pages.single { it.chapter is Chapter.SpeciesGroup }.frames.isEmpty())
     }
 }
