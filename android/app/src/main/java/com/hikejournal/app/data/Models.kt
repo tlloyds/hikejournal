@@ -537,6 +537,7 @@ data class YearbookPhoto(
     val scientificName: String,
     val caption: String,
     val url: String,
+    val locationName: String = "",
 )
 
 data class YearbookRecord(
@@ -2188,6 +2189,7 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
                 scientificName = item.optString("scientific_name"),
                 caption = item.optString("caption"),
                 url = item.optNullableString("url").orEmpty(),
+                locationName = item.optNullableString("location_name").orEmpty(),
             )
             if (photo.photoId.isNotBlank()) add(photo)
         }
@@ -2292,7 +2294,8 @@ fun parseYearbookSnapshot(json: String): YearbookSnapshot {
                     val count = item.optInt("species_count")
                     val photo = item.optJSONObject("photo")?.let {
                         YearbookPhoto(it.optString("photo_id"), it.optString("date"), it.optString("common_name"),
-                            it.optString("scientific_name"), it.optString("caption"), it.optNullableString("url").orEmpty())
+                            it.optString("scientific_name"), it.optString("caption"), it.optNullableString("url").orEmpty(),
+                            it.optNullableString("location_name").orEmpty())
                     }
                     if (group.isNotBlank() && count > 0) add(YearbookSpeciesGroup(group, count, photo))
                 }

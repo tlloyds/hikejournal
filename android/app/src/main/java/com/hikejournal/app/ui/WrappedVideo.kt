@@ -50,9 +50,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.BoxWithConstraints
 import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import coil.size.Scale
 import com.hikejournal.app.R
 import com.hikejournal.app.data.MapRoute
 import com.hikejournal.app.data.YearbookPhoto
@@ -67,10 +69,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlin.math.roundToInt
 
-private const val VIDEO_WIDTH = 720
-private const val VIDEO_HEIGHT = 1280
-private const val VIDEO_FPS = 20
+internal const val VIDEO_WIDTH = 720
+internal const val VIDEO_HEIGHT = 1280
+internal const val VIDEO_FPS = 20
 private const val VIDEO_MIME = MediaFormat.MIMETYPE_VIDEO_AVC
 
 internal data class WrappedVideoOptions(
@@ -149,9 +154,9 @@ internal fun WrappedPageShareDialog(story: WrappedStory, index: Int, progress: F
     )
 }
 
-private suspend fun loadWrappedPhoto(context: Context, photo: YearbookPhoto): Bitmap {
+internal suspend fun loadWrappedPhoto(context: Context, photo: YearbookPhoto): Bitmap {
     val result = context.imageLoader.execute(
-        ImageRequest.Builder(context).data(photo.url).size(VIDEO_WIDTH, VIDEO_HEIGHT)
+        ImageRequest.Builder(context).data(photo.url).size(1440).scale(Scale.FILL)
             .allowHardware(false).build()
     )
     check(result is SuccessResult) { "A story photo could not be loaded. Try again or turn off photos." }
@@ -171,7 +176,7 @@ private suspend fun renderWrappedPage(
     val frame = page.frames.getOrNull((progress * page.frames.size).toInt().coerceIn(0, (page.frames.size - 1).coerceAtLeast(0)))
     val photo = if (options.photos && frame != null) loadWrappedPhoto(context, frame) else null
     var satellite: Bitmap? = null
-    var renderer: WrappedVideoRenderer? = null
+    var renderer: WrappedPageRenderer? = null
     try {
         val routes = if (!options.routesAndPlaces) emptyList() else when (val chapter = page.chapter) {
             is Chapter.Distance -> chapter.routes.take(8)
@@ -185,8 +190,8 @@ private suspend fun renderWrappedPage(
             }
         }
         val selected = page.copy(frames = listOfNotNull(frame))
-        val videoPage = VideoPage(selected, listOfNotNull(photo), if (satellite == null) videoRoutePaths(routes) else emptyList(), satellite, 4)
-        renderer = WrappedVideoRenderer(context, story, options)
+        val videoPage = PageArtwork(selected, listOfNotNull(photo), if (satellite == null) pageRoutePaths(routes) else emptyList(), satellite)
+        renderer = WrappedPageRenderer(context, story, options)
         renderer.frame(videoPage, .8f, index, story.pages.size).copy(Bitmap.Config.ARGB_8888, false)
     } finally {
         renderer?.close()
@@ -198,27 +203,35 @@ private suspend fun renderWrappedPage(
 @Composable
 internal fun WrappedVideoDialog(story: WrappedStory, dismiss: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var options by remember { mutableStateOf(WrappedVideoOptions()) }
-    var task by remember { mutableStateOf<Job?>(null) }
-    var progress by remember { mutableFloatStateOf(0f) }
+    var exporting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val working = task != null
-    fun cancel() {
-        task?.cancel()
-        dismiss()
+    if (exporting) {
+        FieldNotesVideoCapture(
+            story, options,
+            onComplete = { file ->
+                try {
+                    shareWrappedVideo(context, file)
+                    dismiss()
+                } catch (_: Exception) {
+                    file.delete()
+                    error = "Couldn’t share the video. Please try again."
+                    exporting = false
+                }
+            },
+            onError = { error = it; exporting = false },
+            onCancel = { exporting = false },
+        )
+        return
     }
     AlertDialog(
-        onDismissRequest = ::cancel,
+        onDismissRequest = dismiss,
         title = { Text("Share your Field Notes video") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Export the full story as a portrait MP4. The video is silent.",
                     style = MaterialTheme.typography.bodyMedium)
-                if (working) {
-                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
-                    Text("Creating video… ${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                } else {
+                run {
                     @Composable
                     fun Option(label: String, checked: Boolean, change: (Boolean) -> Unit) {
                         Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = change)
@@ -237,95 +250,23 @@ internal fun WrappedVideoDialog(story: WrappedStory, dismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            if (!working) Button(onClick = {
+            Button(onClick = {
                 error = null
-                progress = 0f
-                task = scope.launch {
-                    try {
-                        val file = exportWrappedVideo(context, story, options) { progress = it }
-                        shareWrappedVideo(context, file)
-                        dismiss()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        error = e.message?.takeIf { it.startsWith("A story photo") }
-                            ?: "Couldn’t create the video on this device. Please try again."
-                    } finally {
-                        task = null
-                    }
-                }
+                exporting = true
             }) { Text("Create and share") }
         },
-        dismissButton = { TextButton(onClick = ::cancel) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } },
     )
 }
 
-private data class VideoPage(
+private data class PageArtwork(
     val page: WrappedPage,
     val photos: List<Bitmap>,
     val paths: List<Path>,
     val satellite: Bitmap?,
-    val seconds: Int,
 )
 
-internal suspend fun exportWrappedVideo(
-    context: Context,
-    story: WrappedStory,
-    options: WrappedVideoOptions,
-    onProgress: (Float) -> Unit,
-): File = withContext(Dispatchers.IO) {
-    val job = currentCoroutineContext()[Job]!!
-    val pages = story.pages.filter { options.routesAndPlaces || it.chapter !is Chapter.Place }
-    require(pages.isNotEmpty())
-    val loaded = mutableMapOf<String, Bitmap>()
-    val maps = mutableListOf<Bitmap>()
-    var output: File? = null
-    try {
-        if (options.photos) {
-            for (photo in pages.flatMap { it.frames }.distinctBy { it.photoId }) {
-                job.ensureActive()
-                loaded[photo.photoId] = loadWrappedPhoto(context, photo)
-            }
-        }
-        val prepared = pages.map { page ->
-            val routes = if (!options.routesAndPlaces) emptyList() else when (val chapter = page.chapter) {
-                is Chapter.Distance -> chapter.routes.take(8)
-                is Chapter.Trail -> listOfNotNull(chapter.route)
-                is Chapter.Place -> chapter.routes.take(6)
-                else -> emptyList()
-            }
-            val satellite = if (options.routesAndPlaces) {
-                (page.chapter as? Chapter.Trail)?.route?.let {
-                    captureSatelliteRouteMap(context, it.segments, VIDEO_WIDTH, VIDEO_HEIGHT, .30f)
-                }?.also { maps.add(it) }
-            } else null
-            VideoPage(page, page.frames.mapNotNull { loaded[it.photoId] },
-                if (satellite == null) videoRoutePaths(routes) else emptyList(), satellite,
-                if (page.chapter == Chapter.Photos) maxOf(4, page.frames.size * 2) else 4)
-        }
-        val dir = File(context.cacheDir, "shared_hikes").apply { mkdirs() }
-        dir.listFiles().orEmpty().filter {
-            (it.name.startsWith("Wrapped-") || it.name.startsWith("FieldNotes-")) &&
-                System.currentTimeMillis() - it.lastModified() > 86_400_000L
-        }.forEach(File::delete)
-        output = File.createTempFile("FieldNotes-", ".mp4", dir)
-        val renderer = WrappedVideoRenderer(context, story, options)
-        try {
-            encodeWrappedVideo(output, prepared, renderer, job, onProgress)
-        } finally {
-            renderer.close()
-        }
-        output
-    } catch (e: Throwable) {
-        output?.delete()
-        throw e
-    } finally {
-        loaded.values.forEach(Bitmap::recycle)
-        maps.forEach(Bitmap::recycle)
-    }
-}
-
-private fun videoRoutePaths(routes: List<MapRoute>): List<Path> {
+private fun pageRoutePaths(routes: List<MapRoute>): List<Path> {
     if (routes.isEmpty()) return emptyList()
     val columns = if (routes.size == 1) 1 else 2
     val rows = (routes.size + columns - 1) / columns
@@ -343,7 +284,7 @@ private fun videoRoutePaths(routes: List<MapRoute>): List<Path> {
     }
 }
 
-private class WrappedVideoRenderer(
+private class WrappedPageRenderer(
     context: Context,
     private val story: WrappedStory,
     private val options: WrappedVideoOptions,
@@ -386,7 +327,7 @@ private class WrappedVideoRenderer(
         return y + (lines.size - 1) * size * 1.14f
     }
 
-    fun frame(page: VideoPage, fraction: Float, index: Int, total: Int): Bitmap {
+    fun frame(page: PageArtwork, fraction: Float, index: Int, total: Int): Bitmap {
         canvas.drawColor(dark)
         val photo = page.photos.getOrNull((fraction * page.photos.size).toInt().coerceAtMost(page.photos.lastIndex))
         image(page.satellite ?: photo ?: pattern, if (page.satellite == null) 1f + .045f * fraction else 1f)
@@ -503,9 +444,11 @@ private class WrappedVideoRenderer(
     }
 }
 
-private fun encodeWrappedVideo(
-    file: File, pages: List<VideoPage>, renderer: WrappedVideoRenderer, job: Job, onProgress: (Float) -> Unit,
+internal suspend fun encodeCapturedVideo(
+    file: File, frames: ReceiveChannel<Bitmap>, available: Channel<Bitmap>,
+    totalFrames: Int, onProgress: (Float) -> Unit,
 ) {
+    val job = currentCoroutineContext()[Job]!!
     val format = MediaFormat.createVideoFormat(VIDEO_MIME, VIDEO_WIDTH, VIDEO_HEIGHT).apply {
         setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
         setInteger(MediaFormat.KEY_BIT_RATE, 5_000_000)
@@ -571,24 +514,21 @@ private fun encodeWrappedVideo(
         }
         val pixels = IntArray(VIDEO_WIDTH * VIDEO_HEIGHT)
         val converter = VideoYuvConverter()
-        val totalFrames = pages.sumOf { it.seconds * VIDEO_FPS }
         var frame = 0
-        pages.forEachIndexed { index, page ->
-            val count = page.seconds * VIDEO_FPS
-            repeat(count) { local ->
-                job.ensureActive()
-                val bitmap = renderer.frame(page, local.toFloat() / count, index, pages.size)
-                bitmap.getPixels(pixels, 0, VIDEO_WIDTH, 0, 0, VIDEO_WIDTH, VIDEO_HEIGHT)
-                val input = inputIndex()
-                val image = checkNotNull(codec.getInputImage(input)) { "Video encoder has no YUV input." }
-                converter.write(pixels, image)
-                codec.queueInputBuffer(input, 0, VIDEO_WIDTH * VIDEO_HEIGHT * 3 / 2,
-                    frame * 1_000_000L / VIDEO_FPS, 0)
-                drain(false)
-                frame++
-                if (frame % VIDEO_FPS == 0) onProgress(frame.toFloat() / totalFrames)
-            }
+        for (bitmap in frames) {
+            job.ensureActive()
+            bitmap.getPixels(pixels, 0, VIDEO_WIDTH, 0, 0, VIDEO_WIDTH, VIDEO_HEIGHT)
+            val input = inputIndex()
+            val image = checkNotNull(codec.getInputImage(input)) { "Video encoder has no YUV input." }
+            converter.write(pixels, image)
+            codec.queueInputBuffer(input, 0, VIDEO_WIDTH * VIDEO_HEIGHT * 3 / 2,
+                frame * 1_000_000L / VIDEO_FPS, 0)
+            drain(false)
+            available.send(bitmap)
+            frame++
+            if (frame % VIDEO_FPS == 0) onProgress(frame.toFloat() / totalFrames)
         }
+        check(frame == totalFrames)
         codec.queueInputBuffer(inputIndex(), 0, 0, frame * 1_000_000L / VIDEO_FPS, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
         drain(true)
         onProgress(1f)

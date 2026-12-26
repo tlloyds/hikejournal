@@ -126,4 +126,18 @@ class WrappedStoryTest {
         assertNull(groups.first().group.photo)
         assertFalse(story.pages.flatMap { it.frames }.any { it.photoId == "plant" })
     }
+
+    @Test fun videoOptionsRemovePrivateLocationsAndNotes() {
+        val photo = YearbookPhoto("p", "2026-01-01", "Fern", "", "Secret trail", "https://example.test/p", "Secret Park")
+        val story = buildWrappedStory(edition.copy(
+            coverNote = "Private note", coverPhotoId = "p", photos = listOf(photo),
+            outings = edition.outings.map { it.copy(locationName = "Secret Park") },
+        ), emptyList())
+        val redacted = buildFieldNotesVideoStory(story, WrappedVideoOptions(routesAndPlaces = false))
+        assertEquals("", redacted.edition.coverNote)
+        assertTrue(redacted.pages.none { it.chapter is Chapter.Place })
+        assertTrue(redacted.pages.flatMap { it.frames }.all { it.locationName.isBlank() && it.caption.isBlank() })
+        assertTrue(redacted.pages.map { it.chapter }.filterIsInstance<Chapter.Trail>()
+            .all { it.route == null && it.outing.locationName.isBlank() && it.outing.title == "A route to remember" })
+    }
 }

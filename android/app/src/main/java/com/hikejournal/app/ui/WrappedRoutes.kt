@@ -70,18 +70,23 @@ internal fun RoutePrint(routes: List<MapRoute>, modifier: Modifier, reveal: () -
 }
 
 @Composable
-internal fun WrappedSatellite(route: MapRoute, modifier: Modifier, reveal: () -> Float) {
+internal fun WrappedSatellite(
+    route: MapRoute, modifier: Modifier, reveal: () -> Float, assets: WrappedSceneAssets? = null,
+) {
     val context = LocalContext.current
     BoxWithConstraints(modifier) {
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val map by produceState<android.graphics.Bitmap?>(null, route, width, height) {
+        val liveMap by produceState<android.graphics.Bitmap?>(null, route, width, height, assets != null) {
+            if (assets != null) return@produceState
             if (width <= 0 || height <= 0) return@produceState
             val scale = minOf(1f, 1920f / maxOf(width, height))
             value = captureSatelliteRouteMap(context, route.segments, (width * scale).toInt(), (height * scale).toInt(),
                 verticalPaddingFraction = .30f)
         }
-        val opacity by animateFloatAsState(if (map == null) 0f else 1f, tween(600), label = "Satellite fade")
+        val map = if (assets != null) assets.satellites[route.hikeId] else liveMap
+        val liveOpacity by animateFloatAsState(if (map == null) 0f else 1f, tween(600), label = "Satellite fade")
+        val opacity = if (assets == null) liveOpacity else if (map == null) 0f else (reveal() * 2.5f).coerceIn(0f, 1f)
         if (opacity < 1f) {
             RoutePrint(listOf(route), Modifier.align(Alignment.Center).fillMaxWidth().fillMaxHeight(.47f), reveal)
         }

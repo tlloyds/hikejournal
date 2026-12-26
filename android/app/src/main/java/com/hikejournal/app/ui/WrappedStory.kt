@@ -114,7 +114,7 @@ internal fun buildWrappedStory(edition: YearbookSnapshot, library: List<Hike>): 
         // hidden photo through an unidentifiable cover.
         val photoId = match?.photoId ?: hike.coverPhotoId
             ?: if (!unknownHidden || "hike:$id" in hidden) "hike:$id" else return@mapNotNull null
-        id to YearbookPhoto(photoId, hike.hikeDate, "", "", hike.title, url)
+        id to YearbookPhoto(photoId, hike.hikeDate, "", "", hike.title, url, hike.locationName)
     }.toMap()
     val gallery = (observations + covers.values).distinctBy { it.photoId }.sortedByDescending { it.date }
     val hiddenUrls = gallery.filter { it.photoId in hidden }.mapTo(hashSetOf()) { it.url.substringBefore('?') }

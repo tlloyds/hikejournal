@@ -197,6 +197,10 @@ def build_yearbook(
     seen_photo_ids: set[str] = set()
     seen_hidden_photo_ids: set[str] = set()
     photo_limit = max(1, min(evidence_limit, 500))
+    def photo_location(observation: dict[str, Any], photo: dict[str, Any]) -> str:
+        hike_id = str(observation.get("hike_id") or photo.get("hike_id") or "")
+        return str(hikes_by_id.get(hike_id, {}).get("location_name") or "")
+
     for item in sorted(selected, key=lambda row: (row["date"], str(row["observation"].get("photo_id") or "")), reverse=True):
         observation = item["observation"]
         photo_id = str(observation.get("photo_id") or "")
@@ -214,6 +218,7 @@ def build_yearbook(
             "common_name": str(observation.get("common_name") or ""),
             "scientific_name": str(observation.get("scientific_name") or ""),
             "caption": str(photo.get("caption") or ""),
+            "location_name": photo_location(observation, photo),
             "url": str(photo.get("public_url") or ""),
         })
     if cover_photo_id not in seen_photo_ids:
@@ -246,6 +251,7 @@ def build_yearbook(
                 "common_name": str(observation.get("common_name") or ""),
                 "scientific_name": str(observation.get("scientific_name") or ""),
                 "caption": str(photo.get("caption") or ""), "url": str(photo["public_url"]),
+                "location_name": photo_location(observation, photo),
             }
     species_groups = [
         {"group": group, "species_count": group_counts[group], "photo": group_photos.get(group)}

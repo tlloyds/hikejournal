@@ -107,9 +107,10 @@ def test_species_groups_count_distinct_taxa_and_respect_hidden_photos():
     ]
     result = build_yearbook(
         period_type="year", period_start=date(2026, 1, 1),
-        hikes=[{"id": "a", "hike_date": "2026-01-01", "duration_seconds": 3600},
+        hikes=[{"id": "a", "hike_date": "2026-01-01", "duration_seconds": 3600, "location_name": "Fern Park"},
                {"id": "b", "hike_date": "2026-02-01"}],
-        observations=observations, hidden_photo_ids=["plant-hidden"],
+        observations=[{**item, "hike_id": "a"} if item["photo_id"] == "plant-old" else item for item in observations],
+        hidden_photo_ids=["plant-hidden"],
         photos_by_id={item["photo_id"]: {"public_url": f"https://example.test/{item['photo_id']}"}
                       for item in observations},
         today=date(2026, 12, 13),
@@ -119,5 +120,7 @@ def test_species_groups_count_distinct_taxa_and_respect_hidden_photos():
         "plants": 1, "animals": 1, "fungi": 1, "other": 1,
     }
     assert groups["plants"]["photo"]["photo_id"] == "plant-old"
+    assert groups["plants"]["photo"]["location_name"] == "Fern Park"
+    assert next(photo for photo in result["photos"] if photo["photo_id"] == "plant-old")["location_name"] == "Fern Park"
     assert result["summary"]["timed_hike_count"] == 1
     assert result["summary"]["active_seconds"] == 3600
