@@ -50,6 +50,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.hikejournal.app.data.FieldCelebration
 import com.hikejournal.app.data.TrailBadgeCatalog
+import com.hikejournal.app.ui.theme.BrandFamily
 import com.hikejournal.app.ui.theme.Fern
 import com.hikejournal.app.ui.theme.Moss
 import com.hikejournal.app.ui.theme.Paper
@@ -146,6 +147,7 @@ internal fun FieldCelebrationDialog(
                                             highlight.value,
                                             style = MaterialTheme.typography.headlineMedium,
                                             color = Paper,
+                                            fontFamily = BrandFamily,
                                             fontWeight = FontWeight.Bold,
                                         )
                                         Text(

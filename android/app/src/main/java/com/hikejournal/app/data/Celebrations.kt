@@ -158,10 +158,13 @@ fun buildConfirmedSpeciesCelebration(
     photo: Photo,
     observedOn: String?,
     existingSpecies: List<SpeciesRecord>,
+    alreadyConfirmed: Set<String> = emptySet(),
 ): FieldCelebration? {
-    val existing = existingSpecies.firstOrNull { it.identity() == candidate.identity() }
+    val identity = candidate.identity()
+    if (identity in alreadyConfirmed) return null
+    val existing = existingSpecies.firstOrNull { it.identity() == identity }
     if (existing == null) {
-        val before = existingSpecies.distinctBy { it.identity() }.size
+        val before = (existingSpecies.identificationIdentities() + alreadyConfirmed).size
         return buildNewSpeciesCelebration(candidate, photo.id, photo.url, before)
     }
 
@@ -185,6 +188,31 @@ fun buildConfirmedSpeciesCelebration(
             CelebrationHighlight((existing.encounterCount + 1).toString(), "encounters"),
         ),
     )
+}
+
+/**
+ * A review session needs its own pre-decision Field Guide, independent of the
+ * Species tab's disposable UI/cache. Every successful local decision advances
+ * this snapshot immediately, even while the server is still syncing.
+ */
+internal class ReviewConfirmationCelebrations(
+    existingSpecies: List<SpeciesRecord>,
+    pendingTaxonIds: Set<Long> = emptySet(),
+) {
+    private var guide = existingSpecies
+    private val confirmed = pendingTaxonIds.filter { it > 0 }.mapTo(mutableSetOf()) { "taxon:$it" }
+
+    fun updateGuide(existingSpecies: List<SpeciesRecord>) {
+        guide = existingSpecies
+    }
+
+    fun onConfirmed(candidate: ReviewCandidate, item: ReviewItem): FieldCelebration? {
+        val celebration = buildConfirmedSpeciesCelebration(
+            candidate, item.photo, item.photo.takenAt ?: item.hikeDate, guide, confirmed,
+        )
+        confirmed.add(candidate.identity())
+        return celebration
+    }
 }
 
 private fun buildNewSpeciesCelebration(

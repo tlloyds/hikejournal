@@ -55,6 +55,7 @@ class ReviewDecisionQueuePersistenceTest {
             OfflineDatabase.closeForTesting()
             val restoredQueue = FieldOperationQueue(context)
             assertEquals(60, restoredQueue.pendingReviewPhotoIds().size)
+            assertEquals((9001L..9060L).toSet(), restoredQueue.pendingCreditTaxonIds())
             assertEquals(60, OfflineDatabase.get(context).operations().listAll().size)
         } finally {
             OfflineDatabase.closeForTesting()

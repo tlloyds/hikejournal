@@ -81,7 +81,7 @@ import com.hikejournal.app.data.SyncStatus
 import com.hikejournal.app.data.SignOutReview
 import com.hikejournal.app.data.SyncScheduler
 import com.hikejournal.app.data.calculateTrailBadges
-import com.hikejournal.app.data.buildConfirmedSpeciesCelebration
+import com.hikejournal.app.data.ReviewConfirmationCelebrations
 import com.hikejournal.app.data.buildHikeMilestoneCelebration
 import com.hikejournal.app.data.buildKnownSpeciesRediscoveryCelebration
 import com.hikejournal.app.data.buildIdentificationCelebration
@@ -268,7 +268,7 @@ internal fun AppState.withoutLongitudinalScreens(): AppState = copy(
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val repository = HikeJournalRepository(application)
     private val inatDecisionMutex = Mutex()
-    private val pendingInatCelebrations = mutableListOf<Pair<String, FieldCelebration>>()
+    private val pendingConfirmedCelebrations = mutableListOf<Pair<String, FieldCelebration>>()
     private var inatGuideOwner: String? = null
     private var inatGuideSnapshot: List<SpeciesRecord>? = null
     private val acceptedInatTaxa = mutableListOf<InatUpdateTaxon>()
@@ -304,6 +304,9 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var loadedTrackingMarksForHikeId: String? = null
     private var reviewQueueRequested = false
     private val reviewQueueMutationFence = ReviewQueueMutationFence()
+    private val reviewConfirmationMutex = Mutex()
+    private var reviewConfirmationOwner: String? = null
+    private var reviewConfirmationGuide: ReviewConfirmationCelebrations? = null
     private var fieldBriefingLocationId: String? = null
     private var botanicalAtlasPlaceId: String? = null
     private var personalCoverageHikeId: String? = null
@@ -1365,8 +1368,8 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                         if (celebration != null) {
                             item.inat?.let(acceptedInatTaxa::add)
                             identificationRevealMutex.withLock {
-                                pendingInatCelebrations.add(owner to celebration)
-                                showNextInatCelebrationLocked(owner)
+                                pendingConfirmedCelebrations.add(owner to celebration)
+                                showNextConfirmedCelebrationLocked(owner)
                             }
                         }
                     }
@@ -1380,10 +1383,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun showNextInatCelebrationLocked(owner: String) {
-        pendingInatCelebrations.removeAll { it.first != owner }
-        if (_state.value.celebration != null || pendingInatCelebrations.isEmpty()) return
-        val celebration = pendingInatCelebrations.removeAt(0).second
+    private fun showNextConfirmedCelebrationLocked(owner: String) {
+        pendingConfirmedCelebrations.removeAll { it.first != owner }
+        if (_state.value.celebration != null || pendingConfirmedCelebrations.isEmpty()) return
+        val celebration = pendingConfirmedCelebrations.removeAt(0).second
         _state.update { it.copy(celebration = celebration) }
     }
 
@@ -2185,7 +2188,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadReviewQueue(force: Boolean = false) {
         reviewQueueRequested = true
-        if (_state.value.reviewQueue.isNotEmpty() && !force) return
+        if (_state.value.reviewQueue.isNotEmpty() && !force) {
+            primeReviewConfirmationGuide()
+            return
+        }
         val requestGeneration = reviewQueueMutationFence.beginRefresh()
         viewModelScope.launch {
             _state.update { it.copy(isReviewLoading = true, error = null) }
@@ -2199,6 +2205,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                             isReviewOffline = result.fromCache,
                         )
                     }
+                    if (result.value.isNotEmpty()) primeReviewConfirmationGuide()
                 }
                 .onFailure { error ->
                     if (!reviewQueueMutationFence.canApplyRefresh(requestGeneration)) return@onFailure
@@ -2217,75 +2224,114 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun primeReviewConfirmationGuide() {
+        viewModelScope.launch {
+            reviewConfirmationMutex.withLock { prepareReviewConfirmationGuide() }
+        }
+    }
+
+    // Called under reviewConfirmationMutex, before enqueueing a decision.
+    // Never refresh the whole Field Guide per photo, and don't confuse an
+    // unloaded UI list with a genuinely empty Field Guide.
+    private suspend fun prepareReviewConfirmationGuide(): ReviewConfirmationCelebrations? {
+        val owner = identificationRevealOwner(repository)
+        val ownerChanged = reviewConfirmationOwner != owner
+        if (ownerChanged) {
+            reviewConfirmationOwner = owner
+            reviewConfirmationGuide = null
+        }
+        if (owner == null) return null
+        val visible = _state.value.species.takeIf { !ownerChanged && it.isNotEmpty() }
+        reviewConfirmationGuide?.let { guide ->
+            visible?.let(guide::updateGuide)
+            return guide
+        }
+        return withTimeoutOrNull(3_000L) {
+            try {
+                val pendingBefore = repository.pendingReviewConfirmedTaxonIds()
+                val species = visible ?: (repository.loadCachedSpecies() ?: repository.loadSpecies()).value
+                val pending = pendingBefore + repository.pendingReviewConfirmedTaxonIds()
+                if (owner != identificationRevealOwner(repository)) return@withTimeoutOrNull null
+                ReviewConfirmationCelebrations(species, pending).also { reviewConfirmationGuide = it }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Don't falsely celebrate an unknown baseline or block a local accept.
+                null
+            }
+        }
+    }
+
     fun decideReview(item: ReviewItem, action: String, candidate: ReviewCandidate?) {
         if (_state.value.reviewQueue.none { it.id == item.id }) return
         if (!reviewQueueMutationFence.beginDecision(item.id)) return
         viewModelScope.launch {
             try {
-                _state.update { it.copy(decidingReviewId = item.id, error = null) }
-                val speciesBaseline = _state.value.species.takeIf(List<SpeciesRecord>::isNotEmpty)
-                runCatching {
-                    repository.decideReview(item, action, candidate)
-                }.onSuccess {
-                    updatePhotoState(item.id) { photo ->
-                        val queuedSyncState = if (photo.syncState == "synced") "queued" else photo.syncState
-                        when (action) {
-                            "confirm" -> photo.copy(
-                                processingStatus = "ready",
-                                syncState = queuedSyncState,
-                                species = candidate?.let {
-                                    listOf(
-                                        SpeciesLabel(
-                                            commonName = it.commonName,
-                                            scientificName = it.scientificName,
-                                            status = "confirmed",
-                                            isPrimary = true,
-                                        ),
-                                    )
-                                } ?: photo.species,
-                            )
-                            // Reject clears this suggestion on the server and leaves the
-                            // photo in review so it can receive a new recommendation later.
-                            "reject" -> photo.copy(
-                                processingStatus = "in_review",
-                                syncState = queuedSyncState,
-                            )
-                            else -> photo
+                reviewConfirmationMutex.withLock {
+                    _state.update { it.copy(decidingReviewId = item.id, error = null) }
+                    val owner = identificationRevealOwner(repository)
+                    val confirmationGuide = if (action == "confirm" && candidate != null) {
+                        prepareReviewConfirmationGuide()
+                    } else null
+                    runCatching {
+                        repository.decideReview(item, action, candidate)
+                    }.onSuccess {
+                        updatePhotoState(item.id) { photo ->
+                            val queuedSyncState = if (photo.syncState == "synced") "queued" else photo.syncState
+                            when (action) {
+                                "confirm" -> photo.copy(
+                                    processingStatus = "ready",
+                                    syncState = queuedSyncState,
+                                    species = candidate?.let {
+                                        listOf(
+                                            SpeciesLabel(
+                                                commonName = it.commonName,
+                                                scientificName = it.scientificName,
+                                                status = "confirmed",
+                                                isPrimary = true,
+                                            ),
+                                        )
+                                    } ?: photo.species,
+                                )
+                                // Reject clears this suggestion on the server and leaves the
+                                // photo in review so it can receive a new recommendation later.
+                                "reject" -> photo.copy(
+                                    processingStatus = "in_review",
+                                    syncState = queuedSyncState,
+                                )
+                                else -> photo
+                            }
                         }
-                    }
-                    _state.update { state ->
-                        val celebration = if (action == "confirm") {
-                            speciesBaseline?.let { existingSpecies ->
-                                candidate?.let { confirmed ->
-                                    buildConfirmedSpeciesCelebration(
-                                        candidate = confirmed,
-                                        photo = item.photo,
-                                        observedOn = item.photo.takenAt ?: item.hikeDate,
-                                        existingSpecies = existingSpecies,
-                                    )
-                                }
+                        val celebration = if (action == "confirm" && candidate != null &&
+                            owner == identificationRevealOwner(repository)) {
+                            confirmationGuide?.onConfirmed(candidate, item)
+                        } else null
+                        _state.update { state ->
+                            state.copy(
+                                reviewQueue = reviewQueueAfterDecision(state.reviewQueue, item.id),
+                                decidingReviewId = null,
+                                isReviewLoading = false,
+                                resolvingSpeciesInfoPhotoId = item.id.takeIf { action == "confirm" },
+                                species = emptyList(),
+                                sightings = emptyList(),
+                                badgesHydrated = false,
+                            )
+                        }
+                        if (_state.value.reviewQueue.isEmpty()) reviewConfirmationGuide = null
+                        if (celebration != null && owner != null) {
+                            identificationRevealMutex.withLock {
+                                pendingConfirmedCelebrations.add(owner to celebration)
+                                showNextConfirmedCelebrationLocked(owner)
+                            }
+                        }
+                    }.onFailure { error ->
+                        if (!handleAuthenticationFailure(error)) {
+                            _state.update {
+                                it.copy(decidingReviewId = null, isReviewLoading = false, error = error.userMessage())
                             }
                         } else {
-                            null
+                            _state.update { it.copy(decidingReviewId = null, isReviewLoading = false) }
                         }
-                        state.copy(
-                            reviewQueue = reviewQueueAfterDecision(state.reviewQueue, item.id),
-                            decidingReviewId = null,
-                            isReviewLoading = false,
-                            resolvingSpeciesInfoPhotoId = item.id.takeIf { action == "confirm" },
-                            species = emptyList(),
-                            sightings = emptyList(),
-                            badgesHydrated = false,
-                            celebration = celebration ?: state.celebration,
-                        )
-                    }
-                }.onFailure { error ->
-                    if (!handleAuthenticationFailure(error)) {
-                        _state.update {
-                            it.copy(decidingReviewId = null, isReviewLoading = false, error = error.userMessage())
-                        }
-                    } else {
-                        _state.update { it.copy(decidingReviewId = null, isReviewLoading = false) }
                     }
                 }
             } finally {
@@ -4020,7 +4066,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { state ->
                     if (state.celebration?.id == celebration?.id) state.copy(celebration = null) else state
                 }
-                identificationRevealOwner(repository)?.let(::showNextInatCelebrationLocked)
+                identificationRevealOwner(repository)?.let(::showNextConfirmedCelebrationLocked)
             }
             showNextIdentificationReveal()
         }

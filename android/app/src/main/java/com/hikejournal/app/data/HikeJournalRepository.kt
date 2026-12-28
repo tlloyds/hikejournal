@@ -1863,6 +1863,9 @@ class HikeJournalRepository(context: Context) {
     suspend fun getPublishBatchStatus(jobId: String): PublishBatchStatus =
         parsePublishBatchStatus(api.getPublishBatchStatus(jobId))
 
+    // Pending local accepts may not yet appear in the server's Field Guide.
+    suspend fun pendingReviewConfirmedTaxonIds(): Set<Long> = fieldQueue.pendingCreditTaxonIds()
+
     suspend fun decideReview(
         item: ReviewItem,
         action: String,

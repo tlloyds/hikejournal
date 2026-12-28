@@ -66,6 +66,45 @@ class CelebrationsTest {
     }
 
     @Test
+    fun `review confirmations survive guide cache invalidation and count each species only once`() {
+        val known = listOf(species(1, "Known bird", "Aves").copy(latestSeen = "2026-08-09"))
+        val first = reviewItem("first", 2, "New fern", "Plantae")
+        val duplicate = reviewItem("duplicate", 2, "New fern", "Plantae")
+        val next = reviewItem("next", 3, "New jay", "Aves")
+        val tracker = ReviewConfirmationCelebrations(known)
+
+        // The batch's possible-new dialog is separate and never consumes an
+        // actual new-species celebration when the user accepts a suggestion.
+        assertEquals("2 possible new species",
+            buildReviewBatchCelebration(batchStatus(first, duplicate, next), known)?.title)
+        val firstCelebration = tracker.onConfirmed(first.candidates.first(), first)
+        assertEquals(CelebrationKind.Discovery, firstCelebration?.kind)
+        assertEquals("New fern", firstCelebration?.title)
+        assertEquals("2", firstCelebration?.highlights?.first()?.value)
+        assertEquals(listOf(first.photo.url), firstCelebration?.imageUrls)
+        assertNull(tracker.onConfirmed(duplicate.candidates.first(), duplicate))
+        val nextCelebration = tracker.onConfirmed(next.candidates.first(), next)
+        assertEquals("New jay", nextCelebration?.title)
+        assertEquals("3", nextCelebration?.highlights?.first()?.value)
+        val old = reviewItem("known", 1, "Known bird", "Aves")
+        assertNull(tracker.onConfirmed(old.candidates.first(), old))
+    }
+
+    @Test
+    fun `empty loaded guide is valid and pending local confirmations are not rediscovered`() {
+        val first = reviewItem("first", 1, "First species", "Plantae")
+        val next = reviewItem("next", 2, "Second species", "Aves")
+        val empty = ReviewConfirmationCelebrations(emptyList())
+        assertEquals("1", empty.onConfirmed(first.candidates.first(), first)?.highlights?.first()?.value)
+        val restarted = ReviewConfirmationCelebrations(emptyList(), setOf(1L))
+        assertNull(restarted.onConfirmed(first.candidates.first(), first))
+        assertEquals("2", restarted.onConfirmed(next.candidates.first(), next)?.highlights?.first()?.value)
+        restarted.updateGuide(listOf(species(1, "First species", "Plantae"), species(2, "Second species", "Aves")))
+        val third = reviewItem("third", 3, "Third species", "Fungi")
+        assertEquals("3", restarted.onConfirmed(third.candidates.first(), third)?.highlights?.first()?.value)
+    }
+
+    @Test
     fun `twenty fifth species unlocks field guide badge`() {
         val existing = List(24) { index -> species(index.toLong(), "Plant $index", "Plantae") }
         val celebration = buildConfirmedSpeciesCelebration(
