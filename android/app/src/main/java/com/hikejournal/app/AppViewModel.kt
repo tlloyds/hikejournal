@@ -304,9 +304,10 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     private var loadedTrackingMarksForHikeId: String? = null
     private var reviewQueueRequested = false
     private val reviewQueueMutationFence = ReviewQueueMutationFence()
-    private val reviewConfirmationMutex = Mutex()
     private var reviewConfirmationOwner: String? = null
     private var reviewConfirmationGuide: ReviewConfirmationCelebrations? = null
+    private var reviewConfirmationGuideJob: Job? = null
+    private val reviewConfirmationsAwaitingGuide = mutableListOf<Pair<ReviewCandidate, ReviewItem>>()
     private var fieldBriefingLocationId: String? = null
     private var botanicalAtlasPlaceId: String? = null
     private var personalCoverageHikeId: String? = null
@@ -2224,118 +2225,152 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // The Field Guide is optional presentation data, never a prerequisite to
+    // accepting an ID. OkHttp's blocking request can outlive a coroutine timeout.
+    // Preload once independently of the decision path.
     private fun primeReviewConfirmationGuide() {
-        viewModelScope.launch {
-            reviewConfirmationMutex.withLock { prepareReviewConfirmationGuide() }
-        }
-    }
-
-    // Called under reviewConfirmationMutex, before enqueueing a decision.
-    // Never refresh the whole Field Guide per photo, and don't confuse an
-    // unloaded UI list with a genuinely empty Field Guide.
-    private suspend fun prepareReviewConfirmationGuide(): ReviewConfirmationCelebrations? {
         val owner = identificationRevealOwner(repository)
         val ownerChanged = reviewConfirmationOwner != owner
         if (ownerChanged) {
+            reviewConfirmationGuideJob?.cancel()
+            reviewConfirmationGuideJob = null
             reviewConfirmationOwner = owner
             reviewConfirmationGuide = null
+            reviewConfirmationsAwaitingGuide.clear()
         }
-        if (owner == null) return null
+        if (owner == null) return
         val visible = _state.value.species.takeIf { !ownerChanged && it.isNotEmpty() }
         reviewConfirmationGuide?.let { guide ->
             visible?.let(guide::updateGuide)
-            return guide
+            return
         }
-        return withTimeoutOrNull(3_000L) {
+        if (reviewConfirmationGuideJob?.isActive == true) return
+        reviewConfirmationGuideJob = viewModelScope.launch {
             try {
                 val pendingBefore = repository.pendingReviewConfirmedTaxonIds()
                 val species = visible ?: (repository.loadCachedSpecies() ?: repository.loadSpecies()).value
-                val pending = pendingBefore + repository.pendingReviewConfirmedTaxonIds()
-                if (owner != identificationRevealOwner(repository)) return@withTimeoutOrNull null
-                ReviewConfirmationCelebrations(species, pending).also { reviewConfirmationGuide = it }
+                val pendingAfter = repository.pendingReviewConfirmedTaxonIds()
+                if (owner != reviewConfirmationOwner || owner != identificationRevealOwner(repository)) return@launch
+                // The snapshot may have been read while accepts were saving. Don't
+                // suppress the accepts we're tracking ourselves, but retain other
+                // locally pending IDs that weren't present in the server guide.
+                val awaiting = reviewConfirmationsAwaitingGuide.toList()
+                val acceptedWhileLoading = awaiting.mapNotNull { it.first.taxonId }.toSet()
+                val guide = ReviewConfirmationCelebrations(species, pendingBefore + (pendingAfter - acceptedWhileLoading))
+                reviewConfirmationGuide = guide
+                reviewConfirmationsAwaitingGuide.clear()
+                awaiting.forEach { (candidate, item) ->
+                    guide.onConfirmed(candidate, item)?.let { enqueueConfirmedCelebration(owner, it) }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Don't falsely celebrate an unknown baseline or block a local accept.
-                null
+                // No trustworthy baseline. Never invent discoveries and never
+                // report a failed confirmation just because a celebration failed.
+            }
+        }
+    }
+
+    private fun enqueueConfirmedCelebration(owner: String, celebration: FieldCelebration) {
+        viewModelScope.launch {
+            identificationRevealMutex.withLock {
+                if (owner != identificationRevealOwner(repository)) return@withLock
+                pendingConfirmedCelebrations.add(owner to celebration)
+                showNextConfirmedCelebrationLocked(owner)
             }
         }
     }
 
     fun decideReview(item: ReviewItem, action: String, candidate: ReviewCandidate?) {
         if (_state.value.reviewQueue.none { it.id == item.id }) return
+        saveReviewDecision(item, action, candidate)
+    }
+
+    // A freshly recommended photo in the journal dialog need not be present in
+    // the separate Species Review list. Both entry points persist the same operation.
+    fun decideDirectReview(item: ReviewItem, action: String, candidate: ReviewCandidate?, onSaved: () -> Unit) {
+        saveReviewDecision(item, action, candidate, onSaved)
+    }
+
+    private fun saveReviewDecision(
+        item: ReviewItem,
+        action: String,
+        candidate: ReviewCandidate?,
+        onSaved: () -> Unit = {},
+    ) {
+        if (_state.value.decidingReviewId != null) return
         if (!reviewQueueMutationFence.beginDecision(item.id)) return
+        _state.update { it.copy(decidingReviewId = item.id, error = null) }
         viewModelScope.launch {
             try {
-                reviewConfirmationMutex.withLock {
-                    _state.update { it.copy(decidingReviewId = item.id, error = null) }
-                    val owner = identificationRevealOwner(repository)
-                    val confirmationGuide = if (action == "confirm" && candidate != null) {
-                        prepareReviewConfirmationGuide()
-                    } else null
+                // Start optional discovery preparation, but do not await it or
+                // take its lock. The only awaited work is the local decision.
+                if (action == "confirm" && candidate != null) {
+                    runCatching { primeReviewConfirmationGuide() }
+                }
+                val result = runCatching { repository.decideReview(item, action, candidate) }
+                if (result.isFailure) {
+                    val error = result.exceptionOrNull()!!
+                    if (error is CancellationException) throw error
+                    if (!handleAuthenticationFailure(error)) {
+                        _state.update { it.copy(decidingReviewId = null, isReviewLoading = false, error = error.userMessage()) }
+                    }
+                    return@launch
+                }
+                updatePhotoState(item.id) { photo ->
+                    val queuedSyncState = if (photo.syncState == "synced") "queued" else photo.syncState
+                    when (action) {
+                        "confirm" -> photo.copy(
+                            processingStatus = "ready",
+                            syncState = queuedSyncState,
+                            species = candidate?.let {
+                                listOf(
+                                    SpeciesLabel(
+                                        commonName = it.commonName,
+                                        scientificName = it.scientificName,
+                                        status = "confirmed",
+                                        isPrimary = true,
+                                        taxonId = it.taxonId,
+                                    ),
+                                )
+                            } ?: photo.species,
+                        )
+                        "reject" -> photo.copy(processingStatus = "in_review", syncState = queuedSyncState)
+                        else -> photo
+                    }
+                }
+                _state.update { state ->
+                    state.copy(
+                        reviewQueue = reviewQueueAfterDecision(state.reviewQueue, item.id),
+                        decidingReviewId = null,
+                        isReviewLoading = false,
+                        resolvingSpeciesInfoPhotoId = item.id.takeIf { action == "confirm" },
+                        species = emptyList(),
+                        sightings = emptyList(),
+                        badgesHydrated = false,
+                    )
+                }
+                onSaved()
+                // Any celebration problem must be isolated from a durable save
+                // and must not leave the Confirm button disabled.
+                if (action == "confirm" && candidate != null) {
                     runCatching {
-                        repository.decideReview(item, action, candidate)
-                    }.onSuccess {
-                        updatePhotoState(item.id) { photo ->
-                            val queuedSyncState = if (photo.syncState == "synced") "queued" else photo.syncState
-                            when (action) {
-                                "confirm" -> photo.copy(
-                                    processingStatus = "ready",
-                                    syncState = queuedSyncState,
-                                    species = candidate?.let {
-                                        listOf(
-                                            SpeciesLabel(
-                                                commonName = it.commonName,
-                                                scientificName = it.scientificName,
-                                                status = "confirmed",
-                                                isPrimary = true,
-                                            ),
-                                        )
-                                    } ?: photo.species,
-                                )
-                                // Reject clears this suggestion on the server and leaves the
-                                // photo in review so it can receive a new recommendation later.
-                                "reject" -> photo.copy(
-                                    processingStatus = "in_review",
-                                    syncState = queuedSyncState,
-                                )
-                                else -> photo
+                        val owner = reviewConfirmationOwner
+                        if (owner != null && owner == identificationRevealOwner(repository)) {
+                            val guide = reviewConfirmationGuide
+                            if (guide == null) {
+                                reviewConfirmationsAwaitingGuide.add(candidate to item)
+                            } else {
+                                guide.onConfirmed(candidate, item)?.let { enqueueConfirmedCelebration(owner, it) }
                             }
-                        }
-                        val celebration = if (action == "confirm" && candidate != null &&
-                            owner == identificationRevealOwner(repository)) {
-                            confirmationGuide?.onConfirmed(candidate, item)
-                        } else null
-                        _state.update { state ->
-                            state.copy(
-                                reviewQueue = reviewQueueAfterDecision(state.reviewQueue, item.id),
-                                decidingReviewId = null,
-                                isReviewLoading = false,
-                                resolvingSpeciesInfoPhotoId = item.id.takeIf { action == "confirm" },
-                                species = emptyList(),
-                                sightings = emptyList(),
-                                badgesHydrated = false,
-                            )
-                        }
-                        if (_state.value.reviewQueue.isEmpty()) reviewConfirmationGuide = null
-                        if (celebration != null && owner != null) {
-                            identificationRevealMutex.withLock {
-                                pendingConfirmedCelebrations.add(owner to celebration)
-                                showNextConfirmedCelebrationLocked(owner)
-                            }
-                        }
-                    }.onFailure { error ->
-                        if (!handleAuthenticationFailure(error)) {
-                            _state.update {
-                                it.copy(decidingReviewId = null, isReviewLoading = false, error = error.userMessage())
-                            }
-                        } else {
-                            _state.update { it.copy(decidingReviewId = null, isReviewLoading = false) }
                         }
                     }
                 }
             } finally {
                 reviewQueueMutationFence.finishDecision(item.id)
+                _state.update { state ->
+                    if (state.decidingReviewId == item.id) state.copy(decidingReviewId = null) else state
+                }
             }
         }
     }

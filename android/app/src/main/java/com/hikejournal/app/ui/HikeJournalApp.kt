@@ -1479,8 +1479,9 @@ private fun HikeJournalAppContent(viewModel: AppViewModel) {
             deciding = state.decidingReviewId == item.id,
             onDismiss = { directReviewItem = null },
             onDecision = { action, candidate ->
-                viewModel.decideReview(item, action, candidate)
-                directReviewItem = null
+                viewModel.decideDirectReview(item, action, candidate) {
+                    directReviewItem = null
+                }
             },
         )
     }
@@ -4042,7 +4043,7 @@ private fun PhotoViewer(
 }
 
 @Composable
-private fun DirectPhotoReviewDialog(
+internal fun DirectPhotoReviewDialog(
     item: ReviewItem,
     deciding: Boolean,
     onDismiss: () -> Unit,
