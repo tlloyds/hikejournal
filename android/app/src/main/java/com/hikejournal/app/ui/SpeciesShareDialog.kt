@@ -114,9 +114,9 @@ internal fun selectedSpeciesSharePhotos(
 internal fun speciesShareImageUrl(species: SpeciesRecord, photos: List<Photo>): String =
     photos.firstOrNull()?.url ?: speciesSharePhotos(species).firstOrNull()?.url ?: species.coverUrl
 
+// Read the activity insets before entering the floating dialog window.
 @Composable
-internal fun SpeciesShareDialog(species: SpeciesRecord, onDismiss: () -> Unit) {
-    val context = LocalContext.current
+internal fun shareDialogBounds(): Modifier {
     val configuration = LocalConfiguration.current
     val direction = LocalLayoutDirection.current
     val systemBars = WindowInsets.systemBars.asPaddingValues()
@@ -128,6 +128,13 @@ internal fun SpeciesShareDialog(species: SpeciesRecord, onDismiss: () -> Unit) {
     val dialogWidth = configuration.screenWidthDp.dp - if (Build.VERSION.SDK_INT >= 35) {
         systemBars.calculateLeftPadding(direction) + systemBars.calculateRightPadding(direction)
     } else 0.dp
+    return Modifier.width(dialogWidth).height(dialogHeight)
+}
+
+@Composable
+internal fun SpeciesShareDialog(species: SpeciesRecord, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val bounds = shareDialogBounds()
     val scope = rememberCoroutineScope()
     val availablePhotos = remember(species.encounters) { speciesSharePhotos(species) }
     var keepsake by remember(species.key) { mutableStateOf(HikeShareKeepsake.FIRST) }
@@ -179,7 +186,7 @@ internal fun SpeciesShareDialog(species: SpeciesRecord, onDismiss: () -> Unit) {
             decorFitsSystemWindows = true,
         ),
     ) {
-        Column(Modifier.width(dialogWidth).height(dialogHeight).background(
+        Column(bounds.background(
             Brush.verticalGradient(listOf(MossSoft, Moss, Color(0xFF1D2A17))),
         )) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),

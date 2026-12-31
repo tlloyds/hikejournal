@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 internal fun WrappedEntry(onPlay: () -> Unit) {
-    PatternedForestSurface(Modifier.fillMaxWidth().clickable(onClickLabel = "Play Field Notes", onClick = onPlay)) {
+    PatternedForestSurface(Modifier.fillMaxWidth().clickable(onClickLabel = "Play Hike Recap", onClick = onPlay)) {
         Row(
             Modifier.fillMaxWidth().background(Brush.horizontalGradient(listOf(WrappedPine, Color.Transparent)))
                 .padding(horizontal = 20.dp, vertical = 13.dp),
@@ -50,10 +50,10 @@ internal fun WrappedEntry(onPlay: () -> Unit) {
         ) {
             Column(Modifier.weight(1f)) {
                 Text("HIKEJOURNAL", style = MaterialTheme.typography.labelSmall, color = WrappedLime)
-                Text("Field Notes ${LocalDate.now().year}", style = MaterialTheme.typography.headlineMedium,
+                Text("${LocalDate.now().year} Hike Recap", style = MaterialTheme.typography.headlineMedium,
                     fontStyle = FontStyle.Italic, color = Color.White)
             }
-            Icon(Icons.Rounded.PlayArrow, "Play HikeJournal Field Notes", tint = WrappedPine,
+            Icon(Icons.Rounded.PlayArrow, "Play HikeJournal Hike Recap", tint = WrappedPine,
                 modifier = Modifier.size(44.dp).background(WrappedLime, CircleShape).padding(8.dp))
         }
     }

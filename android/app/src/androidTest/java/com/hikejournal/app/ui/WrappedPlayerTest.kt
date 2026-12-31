@@ -71,11 +71,11 @@ class WrappedPlayerTest {
             }
         }
         rule.mainClock.advanceTimeBy(1400)
-        rule.onNodeWithText("Field Notes").assertIsDisplayed()
+        rule.onNodeWithText("2026 Hike Recap").assertIsDisplayed()
         capture("0")
         rule.onNodeWithContentDescription("Pause story").performClick()
         rule.mainClock.advanceTimeBy(8_000)
-        rule.onNodeWithText("Field Notes").assertIsDisplayed()
+        rule.onNodeWithText("2026 Hike Recap").assertIsDisplayed()
         rule.onNodeWithContentDescription("Resume story").performClick()
         rule.mainClock.advanceTimeBy(5_600)
         rule.onNodeWithText("182.6").assertIsDisplayed()
@@ -89,7 +89,7 @@ class WrappedPlayerTest {
         }
         rule.onNodeWithText("Share video").performClick()
         rule.mainClock.advanceTimeBy(1000)
-        rule.onNodeWithText("Share your Field Notes video").assertIsDisplayed()
+        rule.onNodeWithText("Share your Hike Recap video").assertIsDisplayed()
         rule.onNodeWithText("Cancel").performClick()
         rule.mainClock.advanceTimeBy(1000)
         rule.onNodeWithContentDescription("Recap options").performClick()
@@ -119,22 +119,22 @@ class WrappedPlayerTest {
         rule.mainClock.advanceTimeBy(1000)
         rule.onRoot().performTouchInput { down(center) }
         rule.mainClock.advanceTimeBy(7000)
-        rule.onNodeWithText("Field Notes").assertIsDisplayed()
+        rule.onNodeWithText("2026 Hike Recap").assertIsDisplayed()
         rule.onRoot().performTouchInput { advanceEventTime(7000); up() }
         rule.mainClock.advanceTimeBy(800)
-        rule.onNodeWithText("Field Notes").assertIsDisplayed()
+        rule.onNodeWithText("2026 Hike Recap").assertIsDisplayed()
         rule.onRoot().performTouchInput { click(center) }
         rule.mainClock.advanceTimeBy(900)
         rule.onNodeWithText("182.6").assertIsDisplayed()
         rule.onRoot().performTouchInput { swipeRight() }
         rule.mainClock.advanceTimeBy(900)
-        rule.onNodeWithText("Field Notes").assertIsDisplayed()
+        rule.onNodeWithText("2026 Hike Recap").assertIsDisplayed()
         rule.onNodeWithContentDescription("Choose period").performClick()
         rule.mainClock.advanceTimeBy(7500)
         rule.onNodeWithText("Last month").assertIsDisplayed()
         rule.onNodeWithText("Cancel").performClick()
         rule.mainClock.advanceTimeBy(500)
-        rule.onNodeWithText("Field Notes").assertIsDisplayed()
+        rule.onNodeWithText("2026 Hike Recap").assertIsDisplayed()
     }
 
     @Test fun sharesAnIndividualPage() {
@@ -145,9 +145,9 @@ class WrappedPlayerTest {
             }
         }
         rule.onNodeWithContentDescription("Share this page").performClick()
-        rule.onNodeWithText("Share this Field Notes page").assertIsDisplayed()
+        rule.onNodeWithText("Share this Hike Recap page").assertIsDisplayed()
         rule.waitUntil(10_000) {
-            rule.onAllNodesWithContentDescription("Field Notes page preview").fetchSemanticsNodes().isNotEmpty()
+            rule.onAllNodesWithContentDescription("Hike Recap page preview").fetchSemanticsNodes().isNotEmpty()
         }
         rule.onNodeWithText("Cancel").performClick()
     }

@@ -31,18 +31,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -57,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -174,6 +171,7 @@ internal fun HikeShareDialog(
     val availablePhotos = remember(hike.photos) {
         hike.photos.filter { !it.contentType.startsWith("video/", ignoreCase = true) && it.url.isNotBlank() }
     }
+    var recapOpen by remember(hike.id) { mutableStateOf(false) }
     var keepsake by remember(hike.id) { mutableStateOf(HikeShareKeepsake.FIRST) }
     var selectedIds by remember(hike.id) { mutableStateOf<List<String>>(emptyList()) }
     val maximumPhotos = keepsake.maximumPhotos
@@ -208,7 +206,7 @@ internal fun HikeShareDialog(
         animationSpec = tween(480),
         label = "share-card-preview",
     )
-    val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bounds = shareDialogBounds()
 
     fun beginShare() {
         if (preparing || imageCount == 0) return
@@ -237,24 +235,21 @@ internal fun HikeShareDialog(
         }
     }
 
+    if (recapOpen) {
+        HikeRecapDialog(hike) { recapOpen = false }
+        return
+    }
     Dialog(
         onDismissRequest = { if (!preparing) onDismiss() },
         properties = DialogProperties(
             dismissOnBackPress = !preparing,
             dismissOnClickOutside = false,
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            decorFitsSystemWindows = true,
         ),
     ) {
         Column(
-            Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(MossSoft, Moss, Color(0xFF1D2A17)),
-                    )
-                )
-                .statusBarsPadding(),
+            bounds.background(Brush.verticalGradient(listOf(MossSoft, Moss, Color(0xFF1D2A17)))),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -280,6 +275,25 @@ internal fun HikeShareDialog(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                item(key = "hike-recap", span = { GridItemSpan(maxLineSpan) }) {
+                    Column(Modifier.padding(bottom = 8.dp)) {
+                        Button(
+                            onClick = { recapOpen = true },
+                            enabled = !preparing,
+                            colors = ButtonDefaults.buttonColors(containerColor = WrappedLime, contentColor = WrappedPine),
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) {
+                            Icon(Icons.Rounded.PlayArrow, null)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Play Hike Recap")
+                        }
+                        Text(
+                            "Preview a video with your route, confirmed sightings and stats. Photo selections below apply to image sharing only.",
+                            style = MaterialTheme.typography.bodySmall, color = Paper,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                }
                 item(key = "keepsake-choice", span = { GridItemSpan(maxLineSpan) }) {
                     Column(Modifier.fillMaxWidth().selectableGroup()) {
                         Text("TRAIL KEEPSAKE", style = MaterialTheme.typography.labelSmall, color = Color(0xFFF1BE79))
@@ -500,7 +514,7 @@ internal fun HikeShareDialog(
                     Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp)
-                        .padding(top = 13.dp, bottom = navigationBarPadding + 14.dp),
+                        .padding(top = 13.dp, bottom = 14.dp),
                 ) {
                     Button(
                         onClick = ::beginShare,
@@ -642,7 +656,7 @@ internal fun MultiHikeShareDialog(
             hike.id to renderHikeShareCard(context, hike, satelliteMaps[hike.id], width = 270, height = 338)
         }
     }
-    val navigationBarPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val bounds = shareDialogBounds()
     val allDetailsLoaded = selectedHikeIds.all { it in loadedHikeIds } && loadingHikeIds.isEmpty()
     val canShare = selectedHikeIds.size >= 2 && allDetailsLoaded && imageCount > 0 && !preparing
 
@@ -652,13 +666,11 @@ internal fun MultiHikeShareDialog(
             dismissOnBackPress = !preparing,
             dismissOnClickOutside = false,
             usePlatformDefaultWidth = false,
-            decorFitsSystemWindows = false,
+            decorFitsSystemWindows = true,
         ),
     ) {
         Column(
-            Modifier.fillMaxSize()
-                .background(Brush.verticalGradient(listOf(MossSoft, Moss, Color(0xFF1D2A17))))
-                .statusBarsPadding(),
+            bounds.background(Brush.verticalGradient(listOf(MossSoft, Moss, Color(0xFF1D2A17)))),
         ) {
             Row(
                 Modifier.fillMaxWidth().padding(start = 18.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -896,7 +908,7 @@ internal fun MultiHikeShareDialog(
             Surface(color = Color(0xF2324223), shadowElevation = 12.dp) {
                 Box(
                     Modifier.fillMaxWidth().padding(horizontal = 20.dp)
-                        .padding(top = 13.dp, bottom = navigationBarPadding + 14.dp),
+                        .padding(top = 13.dp, bottom = 14.dp),
                 ) {
                     Button(
                         onClick = ::beginShare,

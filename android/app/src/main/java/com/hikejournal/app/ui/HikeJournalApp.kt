@@ -2716,7 +2716,7 @@ private fun JournalScreen(
                     ) {
                         Icon(
                             Icons.Rounded.IosShare,
-                            contentDescription = "Create a social sharing card",
+                            contentDescription = "Share this hike",
                             tint = if (opening) InkMuted.copy(alpha = 0.45f) else TrailText,
                             modifier = Modifier.size(20.dp),
                         )
@@ -4802,8 +4802,8 @@ private fun SettingsDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Show Field Notes year-round", color = Ink)
-                        Text("Field Notes appear automatically in December.", color = InkMuted,
+                        Text("Show Hike Recap year-round", color = Ink)
+                        Text("Hike Recap appears automatically in December.", color = InkMuted,
                             style = MaterialTheme.typography.bodySmall)
                     }
                     Switch(checked = showWrappedAllYear, onCheckedChange = null)

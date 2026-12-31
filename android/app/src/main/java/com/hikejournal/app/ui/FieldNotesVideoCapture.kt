@@ -35,10 +35,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
@@ -199,53 +196,28 @@ internal fun FieldNotesVideoCapture(
             var output: File? = null
             var completed = false
             try {
-                val dir = File(context.cacheDir, "shared_hikes").apply { mkdirs() }
-                dir.listFiles().orEmpty().filter {
-                    it.name.startsWith("FieldNotes-") && System.currentTimeMillis() - it.lastModified() > 86_400_000L
-                }.forEach(File::delete)
-                val file = File.createTempFile("FieldNotes-", ".mp4", dir)
+                val file = newRecapFile(context, "mp4")
                 output = file
-                val buffers = List(3) { Bitmap.createBitmap(VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888) }
-                try {
-                    coroutineScope {
-                        val available = Channel<Bitmap>(buffers.size)
-                        val frames = Channel<Bitmap>(2)
-                        buffers.forEach { available.send(it) }
-                        val encoder = async(Dispatchers.IO) {
-                            encodeCapturedVideo(file, frames, available, plan.size) { }
-                        }
-                        for (index in plan.indices) {
-                            ensureActive()
-                            check(window.decorView.isShown && window.decorView.windowVisibility == View.VISIBLE) {
-                                "The story window is no longer visible."
-                            }
-                            frameIndex = index
-                            withTimeout(15_000) {
-                                while (drawn.receive() != index) { /* wait for this scene */ }
-                            }
-                            // The draw callback precedes the window's buffer submission.
-                            withFrameNanos { }
-                            val bitmap = available.receive()
-                            var copied = false
-                            repeat(4) {
-                                if (!copied) {
-                                    copied = copyWindowFrame(window, rect, bitmap)
-                                    if (!copied) withFrameNanos { }
-                                }
-                            }
-                            check(copied) { "The story window could not be captured." }
-                            frames.send(bitmap)
-                            currentScene = plan[index].page
-                            if (index % VIDEO_FPS == 0) progress = index.toFloat() / plan.size
-                        }
-                        frames.close()
-                        finishing = true
-                        progress = 1f
-                        encoder.await()
-                        available.close()
+                renderVideoFrames(file, plan.size, { progress = it }) { index, bitmap ->
+                    check(window.decorView.isShown && window.decorView.windowVisibility == View.VISIBLE) {
+                        "The story window is no longer visible."
                     }
-                } finally {
-                    buffers.forEach(Bitmap::recycle)
+                    frameIndex = index
+                    withTimeout(15_000) {
+                        while (drawn.receive() != index) { /* wait for this scene */ }
+                    }
+                    // The draw callback precedes the window's buffer submission.
+                    withFrameNanos { }
+                    var copied = false
+                    repeat(4) {
+                        if (!copied) {
+                            copied = copyWindowFrame(window, rect, bitmap)
+                            if (!copied) withFrameNanos { }
+                        }
+                    }
+                    check(copied) { "The story window could not be captured." }
+                    currentScene = plan[index].page
+                    if (index == plan.lastIndex) finishing = true
                 }
                 completed = true
                 onComplete(file)
@@ -275,7 +247,7 @@ internal fun FieldNotesVideoCapture(
         Box(Modifier.fillMaxSize().background(WrappedPine).safeDrawingPadding().padding(32.dp),
             contentAlignment = Alignment.Center) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Creating your Field Notes video", color = Color.White)
+                Text("Creating your Hike Recap video", color = Color.White)
                 Text(when {
                     assets == null -> "Preparing photos and maps…"
                     finishing -> "Finishing your video…"

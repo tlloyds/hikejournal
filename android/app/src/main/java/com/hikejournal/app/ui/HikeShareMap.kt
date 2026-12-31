@@ -13,6 +13,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.maps.Style
+import org.maplibre.android.snapshotter.MapSnapshot
 import org.maplibre.android.snapshotter.MapSnapshotter
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
@@ -126,6 +127,17 @@ internal suspend fun captureSatelliteRouteMap(
     }.filter(List<RoutePoint>::isNotEmpty)
     val bounds = shareRouteBounds(usableSegments) ?: return null
     val styleJson = satelliteShareStyle(usableSegments) ?: return null
+    return captureSatelliteSnapshot(context, bounds, width, height, verticalPaddingFraction, styleJson)?.bitmap
+}
+
+internal suspend fun captureSatelliteSnapshot(
+    context: Context,
+    bounds: ShareRouteBounds,
+    width: Int,
+    height: Int,
+    verticalPaddingFraction: Float,
+    styleJson: String = SATELLITE_STYLE,
+): MapSnapshot? {
     return withTimeoutOrNull(SATELLITE_SNAPSHOT_TIMEOUT_MS) {
         withContext(Dispatchers.Main.immediate) {
             try {
@@ -147,7 +159,7 @@ internal suspend fun captureSatelliteRouteMap(
                     continuation.invokeOnCancellation { snapshotter.cancel() }
                     snapshotter.start(
                         { snapshot ->
-                            if (continuation.isActive) continuation.resume(snapshot.bitmap)
+                            if (continuation.isActive) continuation.resume(snapshot)
                         },
                         {
                             if (continuation.isActive) continuation.resume(null)

@@ -46,6 +46,7 @@ internal data class WrappedStory(
     val photoCount: Int,
     val photoLabel: String,
 ) {
+    val title get() = "${periodName(edition.periodType, edition.periodStart)} Hike Recap"
     val cover get() = pages.firstOrNull()?.frames?.firstOrNull()
     val summary get() = edition.summary
     val totals get() = buildList {
@@ -62,9 +63,12 @@ internal fun countText(value: Int) = String.format(Locale.US, "%,d", value)
 internal fun milesText(value: Double) = String.format(Locale.US, if (value in 0.001..0.049) "%,.2f" else "%,.1f", value)
 internal fun plural(count: Int, noun: String) = if (count == 1) noun else "${noun}s"
 internal fun speciesDisplayName(photo: YearbookPhoto): String =
-    listOf(photo.commonName, photo.scientificName).firstOrNull {
-        it.isNotBlank() && it.trim().lowercase(Locale.US) !in setOf("unknown", "unknown species", "nearby species")
-    }?.trim().orEmpty()
+    validSpeciesName(photo.commonName).ifBlank { validSpeciesName(photo.scientificName) }
+
+internal fun validSpeciesName(name: String) = name.trim().takeUnless {
+    it.lowercase(Locale.US) in setOf("null", "unknown", "unknown species", "nearby species", "unidentified", "unidentified species")
+}.orEmpty()
+
 internal fun trailTime(seconds: Long): String {
     val minutes = seconds / 60
     return when {
@@ -82,8 +86,11 @@ internal fun storyDate(raw: String, pattern: String = "MMMM d"): String = runCat
 internal fun periodName(type: String, start: String) =
     if (type == "year") start.take(4) else storyDate(start, "MMMM yyyy")
 
-private fun <T> List<T>.spaced(limit: Int): List<T> =
-    if (size <= limit) this else List(limit) { this[it * lastIndex / (limit - 1)] }
+internal fun <T> List<T>.spaced(limit: Int): List<T> = when {
+    size <= limit -> this
+    limit <= 1 -> take(limit)
+    else -> List(limit) { this[it * lastIndex / (limit - 1)] }
+}
 
 internal fun buildWrappedStory(edition: YearbookSnapshot, library: List<Hike>): WrappedStory {
     val summary = edition.summary

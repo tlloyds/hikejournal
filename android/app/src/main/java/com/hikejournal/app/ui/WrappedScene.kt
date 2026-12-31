@@ -136,10 +136,9 @@ internal fun WrappedScene(
                     Chapter.Cover -> {
                         BrandMark(Modifier.size(58.dp, 69.dp))
                         FittedLine("HikeJournal", 76, Cream)
-                        FittedLine("Field Notes", 78, WrappedLime, serif = true)
+                        FittedLine(story.title, 78, WrappedLime, serif = true)
                         Spacer(Modifier.height(16.dp))
-                        Kicker(if (edition.isComplete) periodName(edition.periodType, edition.periodStart)
-                            else "${periodName(edition.periodType, edition.periodStart)} · ${edition.periodType} so far", Cream)
+                        if (!edition.isComplete) Kicker("${edition.periodType} so far", Cream)
                         if (edition.coverNote.isNotBlank()) Caption(edition.coverNote)
                         Spacer(Modifier.height(26.dp))
                     }
@@ -243,9 +242,7 @@ internal fun WrappedScene(
                     Chapter.Recap -> {
                         BrandMark(Modifier.size(40.dp, 48.dp))
                         FittedLine("HikeJournal", 48, Cream)
-                        FittedLine("Field Notes", 54, WrappedLime, true)
-                        Spacer(Modifier.height(12.dp))
-                        Kicker(edition.label, Cream)
+                        FittedLine(story.title, 54, WrappedLime, true)
                         Spacer(Modifier.height(24.dp))
                         story.totals.forEach { (value, label) ->
                             HorizontalDivider(color = Cream.copy(.3f))

@@ -38,6 +38,58 @@ internal class RouteReplayPath(routeSegments: List<List<RoutePoint>>) {
     val isPlayable: Boolean get() = totalDistanceMeters > 0.0
     val totalDistanceMiles: Double get() = totalDistanceMeters / ROUTE_REPLAY_METERS_PER_MILE
 
+    val routeSegments get() = segments.map { it.points }
+
+    // Each edge contributes its real length. Gaps between recording sessions contribute nothing.
+    fun progressBySegment(): List<FloatArray> {
+        var before = 0.0
+        return segments.map { segment ->
+            FloatArray(segment.points.size) { i ->
+                ((before + segment.cumulativeMeters[i]) / totalDistanceMeters).toFloat()
+            }.also { before += segment.lengthMeters }
+        }
+    }
+
+    /** Snap to an edge, never across a gap. A time hint breaks ties on retraced trails. */
+    fun sightingProgress(point: RoutePoint, timeHint: Float? = null): Float? {
+        if (!isPlayable || !point.isUsable()) return null
+        val metersPerDegree = Math.PI * EARTH_RADIUS_METERS / 180.0
+        val longitudeScale = metersPerDegree * cos(Math.toRadians(point.latitude))
+        var bestScore = Double.POSITIVE_INFINITY
+        var progress: Float? = null
+        var before = 0.0
+        for (segment in segments) {
+            for (i in 1 until segment.points.size) {
+                val a = segment.points[i - 1]
+                val b = segment.points[i]
+                val x = shortestLongitudeDelta(a.longitude, point.longitude) * longitudeScale
+                val y = (point.latitude - a.latitude) * metersPerDegree
+                val dx = shortestLongitudeDelta(a.longitude, b.longitude) * longitudeScale
+                val dy = (b.latitude - a.latitude) * metersPerDegree
+                val squared = dx * dx + dy * dy
+                if (squared == 0.0) continue
+                val t = ((x * dx + y * dy) / squared).coerceIn(0.0, 1.0)
+                val error = (x - t * dx) * (x - t * dx) + (y - t * dy) * (y - t * dy)
+                // Don't imply a location on this hike for a distant photo.
+                if (error > 100.0 * 100.0) continue
+                val start = segment.cumulativeMeters[i - 1]
+                val distance = before + start + t * (segment.cumulativeMeters[i] - start)
+                val fraction = (distance / totalDistanceMeters).toFloat()
+                val score = error + if (timeHint != null) 25.0 * kotlin.math.abs(timeHint - fraction) else 0.0
+                if (score < bestScore) {
+                    bestScore = score
+                    // The end of one leg and the start of the next share a distance but
+                    // can be miles apart. Keep the last point on its side of the gap.
+                    progress = if (fraction < 1f && fraction == ((before + segment.lengthMeters) / totalDistanceMeters).toFloat()) {
+                        Math.nextDown(fraction)
+                    } else fraction
+                }
+            }
+            before += segment.lengthMeters
+        }
+        return progress
+    }
+
     fun distanceAt(progress: Float): Double = totalDistanceMeters * progress.coerceIn(0f, 1f)
 
     fun mileMarkers(): List<RouteMileMarker> = buildList {

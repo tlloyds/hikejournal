@@ -64,6 +64,8 @@ import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -103,11 +105,11 @@ internal fun WrappedPageShareDialog(story: WrappedStory, index: Int, progress: F
     }
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Share this Field Notes page") },
+        title = { Text("Share this Hike Recap page") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 preview?.let {
-                    Image(it.asImageBitmap(), "Field Notes page preview",
+                    Image(it.asImageBitmap(), "Hike Recap page preview",
                         Modifier.fillMaxWidth().heightIn(max = 300.dp).aspectRatio(9f / 16f))
                 }
                 if (preview == null && error == null) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -138,7 +140,7 @@ internal fun WrappedPageShareDialog(story: WrappedStory, index: Int, progress: F
                             check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it))
                         }
                         launchPreparedImageShare(context, PreparedImageShare(arrayListOf(uri),
-                            "HikeJournal Field Notes · ${story.edition.label}", 0), "Share Field Notes page", "Field Notes page")
+                            "HikeJournal · ${story.title}", 0), "Share Hike Recap page", "Hike Recap page")
                         dismiss()
                     } catch (e: CancellationException) {
                         throw e
@@ -226,7 +228,7 @@ internal fun WrappedVideoDialog(story: WrappedStory, dismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = dismiss,
-        title = { Text("Share your Field Notes video") },
+        title = { Text("Share your Hike Recap video") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Export the full story as a portrait MP4. The video is silent.",
@@ -351,7 +353,7 @@ private class WrappedPageRenderer(
             canvas.restore()
         }
         line("HikeJournal", 60f, 91f, 30f, cream)
-        line("FIELD NOTES", 60f, 129f, 22f, lime)
+        line("HIKE RECAP", 60f, 129f, 22f, lime)
         if (page.satellite != null) {
             line("Esri · Maxar · Earthstar Geographics · GIS User Community", 60f, 167f, 17f, cream)
         }
@@ -360,9 +362,8 @@ private class WrappedPageRenderer(
         canvas.translate(0f, rise)
         when (val chapter = page.page.chapter) {
             Chapter.Cover -> {
-                line(periodName(story.edition.periodType, story.edition.periodStart), 60f, 830f, 34f, cream)
                 line("HikeJournal", 60f, 945f, 86f, cream)
-                line("Field Notes", 56f, 1064f, 112f, lime, true)
+                line(story.title, 56f, 1064f, 112f, lime, true)
                 if (options.note && story.edition.coverNote.isNotBlank()) {
                     heading(story.edition.coverNote.take(100), 1120f, 26f)
                 }
@@ -423,8 +424,7 @@ private class WrappedPageRenderer(
             }
             Chapter.Recap -> {
                 line("HikeJournal", 60f, 420f, 70f, cream)
-                line("Field Notes", 56f, 516f, 94f, lime, true)
-                line(story.edition.label, 60f, 580f, 32f, cream)
+                line(story.title, 56f, 516f, 94f, lime, true)
                 story.totals.forEachIndexed { i, (value, label) ->
                     val y = 680f + i * 72f
                     line(label, 60f, y, 32f, cream)
@@ -444,7 +444,35 @@ private class WrappedPageRenderer(
     }
 }
 
-internal suspend fun encodeCapturedVideo(
+/** Backpressure bounds memory to three video frames while the next scene is drawn. */
+internal suspend fun renderVideoFrames(
+    file: File,
+    count: Int,
+    onProgress: (Float) -> Unit,
+    render: suspend (Int, Bitmap) -> Unit,
+) {
+    val buffers = List(3) { Bitmap.createBitmap(VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888) }
+    try {
+        coroutineScope {
+            val available = Channel<Bitmap>(buffers.size)
+            val frames = Channel<Bitmap>(2)
+            buffers.forEach { available.send(it) }
+            val encoder = async(Dispatchers.IO) { encodeCapturedVideo(file, frames, available, count, onProgress) }
+            repeat(count) { index ->
+                ensureActive()
+                val bitmap = available.receive()
+                render(index, bitmap)
+                frames.send(bitmap)
+            }
+            frames.close()
+            encoder.await()
+        }
+    } finally {
+        buffers.forEach(Bitmap::recycle)
+    }
+}
+
+private suspend fun encodeCapturedVideo(
     file: File, frames: ReceiveChannel<Bitmap>, available: Channel<Bitmap>,
     totalFrames: Int, onProgress: (Float) -> Unit,
 ) {
@@ -599,8 +627,8 @@ internal fun shareWrappedVideo(context: Context, file: File) {
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "video/mp4"
         putExtra(Intent.EXTRA_STREAM, uri)
-        clipData = ClipData.newUri(context.contentResolver, "HikeJournal Field Notes video", uri)
+        clipData = ClipData.newUri(context.contentResolver, "HikeJournal Hike Recap video", uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
-    context.startActivity(Intent.createChooser(intent, "Share Field Notes video"))
+    context.startActivity(Intent.createChooser(intent, "Share Hike Recap video"))
 }

@@ -87,7 +87,7 @@ internal fun WrappedSharePreview(story: WrappedStory, dismiss: () -> Unit) {
                     try {
                         val uri = wrappedFile(context, "jpg") { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
                         launchPreparedImageShare(context, PreparedImageShare(arrayListOf(uri),
-                            "HikeJournal Field Notes · ${story.edition.label}", 0), "Share recap", "HikeJournal Field Notes")
+                            "HikeJournal · ${story.title}", 0), "Share recap", "HikeJournal Hike Recap")
                         dismiss()
                     } catch (e: Exception) {
                         if (e is CancellationException) throw e
@@ -124,16 +124,15 @@ internal fun renderWrappedPoster(context: Context, story: WrappedStory, image: B
     canvas.drawBitmap(mark, null, RectF(70f, 62f, 165f, 175f), paint)
     mark.recycle()
     paint.typeface = brand
-    paint.textSize = 42f
     paint.color = Color.WHITE
-    canvas.drawText(story.edition.label, 70f, 514f, paint)
     paint.textSize = 117f
     canvas.drawText("HikeJournal", 66f, 645f, paint)
     paint.textSize = 136f
     paint.textSkewX = -.15f
     paint.typeface = display
     paint.color = WrappedLime.toArgb()
-    canvas.drawText("Field Notes", 62f, 766f, paint)
+    if (paint.measureText(story.title) > 940f) paint.textSize *= 940f / paint.measureText(story.title)
+    canvas.drawText(story.title, 62f, 766f, paint)
     paint.textSkewX = 0f
     paint.typeface = brand
     story.totals.forEachIndexed { index, (value, label) ->
@@ -150,14 +149,18 @@ internal fun renderWrappedPoster(context: Context, story: WrappedStory, image: B
     return bitmap
 }
 
+internal fun newRecapFile(context: Context, extension: String): File {
+    val directory = File(context.cacheDir, "shared_hikes").apply { mkdirs() }
+    directory.listFiles().orEmpty().filter {
+        (it.name.startsWith("Wrapped-") || it.name.startsWith("FieldNotes-") || it.name.startsWith("HikeRecap-")) &&
+            System.currentTimeMillis() - it.lastModified() > 86_400_000L
+    }.forEach(File::delete)
+    return File.createTempFile("HikeRecap-", ".$extension", directory)
+}
+
 internal suspend fun wrappedFile(context: Context, extension: String, render: (OutputStream) -> Unit): Uri =
     withContext(Dispatchers.IO) {
-        val directory = File(context.cacheDir, "shared_hikes").apply { mkdirs() }
-        directory.listFiles().orEmpty().filter {
-            (it.name.startsWith("Wrapped-") || it.name.startsWith("FieldNotes-")) &&
-                System.currentTimeMillis() - it.lastModified() > 86_400_000L
-        }.forEach(File::delete)
-        val file = File.createTempFile("FieldNotes-", ".$extension", directory)
+        val file = newRecapFile(context, extension)
         file.outputStream().use(render)
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
@@ -168,7 +171,7 @@ internal suspend fun shareWrappedPdf(context: Context, story: WrappedStory) {
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "application/pdf"
             putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = ClipData.newUri(context.contentResolver, "Field Notes PDF", uri)
+            clipData = ClipData.newUri(context.contentResolver, "Hike Recap PDF", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Print or share recap"))
@@ -194,8 +197,8 @@ internal fun writeWrappedPdf(context: Context, story: WrappedStory, output: Outp
             canvas.drawText(textLines(text, paint, 504f, 1).first(), 44f, y, paint)
             y += size + 7f
         }
-        line("HikeJournal Field Notes", 26f)
-        line(edition.label, 17f)
+        line("HikeJournal", 26f)
+        line(story.title, 17f)
         y += 10f
         story.totals.chunked(3).forEach { row -> line(row.joinToString("   ·   ") { "${it.first} ${it.second}" }, 13f) }
         if (edition.firstRecords.isNotEmpty()) {
