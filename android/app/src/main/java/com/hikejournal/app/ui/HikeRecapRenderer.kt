@@ -14,6 +14,7 @@ import androidx.core.content.res.ResourcesCompat
 import com.hikejournal.app.R
 import java.util.Locale
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** Draws in portrait video coordinates. Playback and export use separate instances of the same scene. */
 internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap, private val assets: HikeRecapAssets) {
@@ -32,6 +33,16 @@ internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap,
     private val shade = LinearGradient(0f, 0f, 0f, 1280f,
         intArrayOf(0xC004140E.toInt(), 0x1004140E, 0x1604140E, 0xF504140E.toInt()),
         floatArrayOf(0f, .23f, .47f, .9f), Shader.TileMode.CLAMP)
+    private val landscape = recap.weather?.let { RecapLandscape(it.condition) }
+    private val speciesPhoto = recap.sightings.lastOrNull()?.let { assets.photos[it.photo.id] }
+    private val spark = Path().apply {
+        moveTo(0f, -1f)
+        quadTo(.1f, -.1f, .72f, 0f)
+        quadTo(.1f, .1f, 0f, 1f)
+        quadTo(-.1f, .1f, -.72f, 0f)
+        quadTo(-.1f, -.1f, 0f, -1f)
+        close()
+    }
     private val fractions = recap.path.progressBySegment()
     private val route = Path().apply {
         for (segment in assets.track) segment.forEachIndexed { i, p ->
@@ -152,6 +163,87 @@ internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap,
         return ShareRoutePoint(x, y)
     }
 
+    private fun Canvas.wordmark() {
+        paint.color = Color.WHITE
+        bounds.set(54f, 60f, 113f, 130f)
+        drawBitmap(mark, null, bounds, paint)
+        line("HikeJournal", 108f, 40f, cream, x = 128f)
+    }
+
+    private fun Canvas.sparks(millis: Int, x: Float, y: Float) {
+        for (i in 0..2) {
+            val t = ease((millis - 140 * i) / 560f)
+            if (t == 0f) continue
+            val size = (if (i == 0) 46f else 22f) * t
+            save()
+            translate(x + (if (i == 1) -60f else if (i == 2) 51f else 0f) * t, y + (1 - t) * 35f - i * 24f)
+            rotate((1 - t) * 60f)
+            scale(size, size)
+            paint.color = if (i == 0) apricot else lime
+            drawPath(spark, paint)
+            restore()
+        }
+    }
+
+    private fun Canvas.weatherScene(weather: RecapWeather, millis: Int) {
+        landscape?.draw(this, millis.toFloat() / RECAP_WEATHER_MS)
+        val rise = 54f * (1 - ease(millis / 660f))
+        line("TRAIL WEATHER", 775f + rise, 26f, lime)
+        line(weather.temperature.ifEmpty { weather.condition.ifEmpty { "Conditions" } },
+            900f + rise, 116f, cream)
+        if (weather.temperature.isNotEmpty()) line(weather.condition, 982f + rise, 72f, apricot, serif = true)
+        weather.details.chunked(2).forEachIndexed { index, values ->
+            line(values.joinToString("   ·   "), 1060f + index * 52f + rise, 32f, cream)
+        }
+        line(weather.credit, 1214f, 21f, cream)
+    }
+
+    private fun Canvas.speciesScene(millis: Int) {
+        val stats = recap.stats
+        photo(speciesPhoto ?: pattern, 1f + .055f * millis / RECAP_SPECIES_MS)
+        gradient()
+        drawColor(0x7104140E)
+        val amount = ease(millis / 950f)
+        val top = 645f - stats.groups.size * 54f + (1 - amount) * 36f
+        line(countText((amount * stats.speciesCount).roundToInt().coerceAtLeast(1)),
+            top + 115f, 210f, lime, width = 485f)
+        sparks(millis, 590f, top + 45f)
+        line("Species observed", top + 204f, 78f, cream, serif = true)
+        if (stats.identifiedPhotos > 0) {
+            line("${countText(stats.identifiedPhotos)} ${plural(stats.identifiedPhotos, "photo")} with IDs",
+                top + 266f, 34f, cream)
+        }
+        val largest = stats.groups.maxOfOrNull { it.second } ?: return
+        stats.groups.forEachIndexed { i, (group, count) ->
+            val y = top + 344f + i * 92f
+            line(group.replaceFirstChar { it.uppercase() }, y, 34f, cream, width = 460f)
+            val text = countText(count)
+            paint.typeface = brand
+            paint.textSize = 34f
+            line(text, y, 34f, lime, 666f - paint.measureText(text))
+            paint.color = 0x46FFFBEB
+            drawRoundRect(54f, y + 18f, 666f, y + 28f, 5f, 5f, paint)
+            paint.color = if (i == 0) lime else apricot
+            val length = 612f * count / largest * ease((millis - 220 - 110 * i) / 720f)
+            drawRoundRect(54f, y + 18f, 54f + length, y + 28f, 5f, 5f, paint)
+        }
+    }
+
+    private fun Canvas.finale(millis: Int) {
+        val amount = ease(millis / 650f)
+        drawColor(Color.argb((175 * amount).toInt(), 4, 20, 14))
+        val y = 540f + (3 - (recap.totals.size + 1) / 2) * 65f + (1 - amount) * 40f
+        sparks(millis, 559f, y - 236f)
+        heading(recap.title, y, "HIKE COMPLETE")
+        line(recap.date, y + 61f, 32f, cream)
+        recap.totals.forEachIndexed { i, (value, label) ->
+            val x = 54f + i % 2 * 322f
+            val baseline = y + 189f + i / 2 * 157f + 44f * (1 - ease((millis - i * 100) / 540f))
+            line(value, baseline, 64f, lime, x, 288f)
+            line(label, baseline + 44f, 30f, cream, x, 288f)
+        }
+    }
+
     fun draw(canvas: Canvas, millis: Int) = with(canvas) {
         val frame = recap.frame(millis)
         val stop = frame.stop
@@ -164,6 +256,13 @@ internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap,
         save()
         clipRect(0f, 0f, 720f, 1280f)
         drawColor(pine)
+        if (frame.weatherMillis >= 0 || frame.speciesMillis >= 0) {
+            if (frame.weatherMillis >= 0) weatherScene(checkNotNull(recap.weather), frame.weatherMillis)
+            else speciesScene(frame.speciesMillis)
+            wordmark()
+            restore()
+            return@with
+        }
         val origin = if (recap.mapped) map(frame, focus) else {
             photo(pattern)
             gradient()
@@ -183,24 +282,8 @@ internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap,
             line(stop.scientificName, 1128f + rise, 34f, cream, serif = true)
             restore()
         }
-        val finish = ease(frame.finishMillis / 650f)
-        if (finish > 0) drawColor(Color.argb((finish * 165).toInt(), 4, 20, 14))
-        paint.color = Color.WHITE
-        bounds.set(54f, 60f, 113f, 130f)
-        drawBitmap(mark, null, bounds, paint)
-        line("HikeJournal", 108f, 40f, cream, x = 128f)
         if (frame.finishMillis >= 0) {
-            save()
-            translate(0f, 42f * (1f - finish))
-            heading(recap.title, 626f, "HIKE RECAP")
-            line(recap.date, 690f, 32f, cream)
-            recap.totals.forEachIndexed { i, (value, label) ->
-                val x = 54f + i % 2 * 322f
-                val y = 852f + i / 2 * 182f + 36f * (1 - ease((frame.finishMillis - i * 110) / 520f))
-                line(value, y, 65f, lime, x, 288f)
-                line(label, y + 46f, 30f, cream, x, 288f)
-            }
-            restore()
+            finale(frame.finishMillis)
         } else if (open == 0f) {
             if (millis < RECAP_INTRO_MS) {
                 save()
@@ -213,6 +296,7 @@ internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap,
                 line(recap.title, 1134f, 32f, cream)
             }
         }
+        wordmark()
         if (recap.mapped && assets.satellite != null && open < 1f) {
             line("Esri · Maxar · Earthstar Geographics · GIS User Community", 1214f, 19f, cream)
         }

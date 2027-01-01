@@ -288,7 +288,7 @@ internal fun HikeShareDialog(
                             Text("Play Hike Recap")
                         }
                         Text(
-                            "Preview a video with your route, confirmed sightings and stats. Photo selections below apply to image sharing only.",
+                            "Relive your route, trail weather and sightings. The photos below are for image sharing only.",
                             style = MaterialTheme.typography.bodySmall, color = Paper,
                             modifier = Modifier.padding(top = 6.dp),
                         )

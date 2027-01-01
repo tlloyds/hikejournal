@@ -28,7 +28,7 @@ data class FieldCelebration(
     val earnedBadgeId: String? = null,
 )
 
-private fun speciesIdentity(taxonId: Long?, scientificName: String, commonName: String): String =
+internal fun speciesIdentity(taxonId: Long?, scientificName: String, commonName: String): String =
     taxonId?.let { "taxon:$it" }
         ?: scientificName.trim().takeIf(String::isNotBlank)?.lowercase(Locale.US)?.let { "scientific:$it" }
         ?: "common:${commonName.trim().lowercase(Locale.US)}"
@@ -53,7 +53,7 @@ private fun parseObservedInstant(value: String?): Instant? {
     }
 }
 
-private fun lifeGroupLabel(iconicTaxonName: String): String = when (iconicTaxonName.lowercase(Locale.US)) {
+internal fun lifeGroupLabel(iconicTaxonName: String): String = when (iconicTaxonName.lowercase(Locale.US)) {
     "plantae", "plant" -> "plants"
     "aves", "bird" -> "birds"
     "mammalia", "mammal" -> "mammals"

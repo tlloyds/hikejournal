@@ -12,10 +12,12 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.core.content.FileProvider
 import androidx.test.platform.app.InstrumentationRegistry
+import com.hikejournal.app.data.FieldMark
 import com.hikejournal.app.data.Hike
 import com.hikejournal.app.data.Photo
 import com.hikejournal.app.data.RoutePoint
 import com.hikejournal.app.data.SpeciesLabel
+import com.hikejournal.app.data.WeatherSnapshot
 import com.hikejournal.app.ui.theme.HikeJournalTheme
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -35,10 +37,19 @@ class HikeRecapTest {
         }
         val photo = Photo("p", "test", file.toURI().toString(), "private", null, null, 28.679, -81.034,
             null, null, "image/jpeg", "ready",
-            species = listOf(SpeciesLabel("Swamp smartweed", "Persicaria hydropiperoides", "confirmed", true)))
+            species = listOf(SpeciesLabel("Swamp smartweed", "Persicaria hydropiperoides", "confirmed", true,
+                iconicTaxonName = "Plantae")))
+        // Exercise groups and full-hike stats with only one displayable image.
+        val records = listOf("Pine" to "Plantae", "Oak" to "Plantae", "Heron" to "Aves", "Wren" to "Aves",
+            "Monarch" to "Insecta", "Puffball" to "Fungi", "Pine" to "Plantae", "Oak" to "Plantae")
+        val photos = records.mapIndexed { i, (name, group) -> photo.copy(id = "record-$i", url = "",
+            species = listOf(SpeciesLabel(name, "", "confirmed", true, iconicTaxonName = group))) }
         Hike("test", "Prairie Loop Trail", "2026-04-12", 3.92, 5230,
             locationName = "Private location", notes = "Personal notes", isArchived = false, coverUrl = "",
-            photoCount = 12, speciesCount = 4, photos = listOf(photo),
+            photoCount = 9, speciesCount = 7, photos = listOf(photo) + photos,
+            weather = WeatherSnapshot("open-meteo", "archive", "v1", null, null, 19.0, 21.0, 24.0, 23.0,
+                0.0, 71.0, 32.0, 13.0, "Partly cloudy"),
+            fieldMarks = List(3) { FieldMark("m$it", "test", null, "", 28.68, -81.03, null, "note", "private") },
             routeSegments = listOf(listOf(
                 RoutePoint(28.665, -81.020), RoutePoint(28.667, -81.028), RoutePoint(28.672, -81.031),
                 RoutePoint(28.675, -81.029), RoutePoint(28.679, -81.034), RoutePoint(28.683, -81.032),
@@ -63,9 +74,18 @@ class HikeRecapTest {
         }
         rule.onNodeWithContentDescription("Pause recap").performClick()
         rule.mainClock.autoAdvance = true
-        rule.onNodeWithContentDescription("Seek recap").performSemanticsAction(SemanticsActions.SetProgress) {
-            it(story.stopAt(0) + 2000f)
+        fun seek(position: Int) {
+            rule.onNodeWithContentDescription("Seek recap").performSemanticsAction(SemanticsActions.SetProgress) {
+                it(position.toFloat())
+            }
         }
+        seek(RECAP_INTRO_MS + 1500)
+        rule.onNodeWithContentDescription("Trail weather, Partly cloudy, 66–75°F", substring = true).assertIsDisplayed()
+        seek(story.speciesAt + 2000)
+        rule.onNodeWithContentDescription("7 species observed").assertIsDisplayed()
+        seek(story.finishAt + 1500)
+        rule.onNodeWithContentDescription("3 field marks", substring = true).assertIsDisplayed()
+        seek(story.stopAt(0) + 2000)
         rule.onNodeWithContentDescription("Swamp smartweed").assertIsDisplayed()
         if (capture) {
             android.os.SystemClock.sleep(750)
@@ -73,6 +93,7 @@ class HikeRecapTest {
         }
         rule.onNodeWithText("Options").performClick()
         rule.onNodeWithText("Include route and hike title").performClick().assertIsOff()
+        rule.onNodeWithText("Include trail weather").performScrollTo().performClick().assertIsOff()
         rule.onNodeWithText("Swamp smartweed").performScrollTo().performClick().assertIsOff()
         rule.onNodeWithText("Include sighting photos (0)").performScrollTo().assertIsOff().performClick()
         rule.onNodeWithText("Swamp smartweed").performScrollTo().assertIsOn()
@@ -109,12 +130,19 @@ class HikeRecapTest {
             assertNull(reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO))
             assertEquals(story.durationMillis.toDouble(), reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toDouble(), 100.0)
             fun frame(ms: Int) = reader.getFrameAtTime(ms * 1000L, MediaMetadataRetriever.OPTION_CLOSEST)!!
-            val travel = frame(4500)
+            val weather = frame(RECAP_INTRO_MS + 2200)
+            val travel = frame(story.routeAt + 2000)
+            val species = frame(story.speciesAt + 2500)
             val sighting = frame(story.stopAt(0) + 1800)
             val end = frame(story.durationMillis - 500)
+            assertFalse(travel.sameAs(weather))
+            assertFalse(species.sameAs(sighting))
+            assertFalse(species.sameAs(end))
             assertFalse(travel.sameAs(sighting))
             assertFalse(sighting.sameAs(end))
             if (capture) {
+                weather.save("weather")
+                species.save("species")
                 travel.save("travel")
                 sighting.save("sighting")
                 end.save("end")
@@ -142,7 +170,7 @@ class HikeRecapTest {
         val renderer = HikeRecapRenderer(context, story, assets)
         renderer.draw(canvas, 0)
         val gap = bitmap.getPixel(360, 640)
-        renderer.draw(canvas, story.finishAt - 1)
+        renderer.draw(canvas, story.speciesAt - 1)
         assertEquals(gap, bitmap.getPixel(360, 640))
         assertEquals(0xFFD0FA83.toInt(), bitmap.getPixel(150, 640))
         assertEquals(0xFFD0FA83.toInt(), bitmap.getPixel(550, 640))
@@ -150,18 +178,25 @@ class HikeRecapTest {
     }
 
     @Test fun missingMediaStillRendersAndHiddenMapCannotAffectPixels() = runBlocking {
-        val missing = hike.photos.single().copy(url = "file:///missing.jpg")
+        val missing = hike.photos.first { it.id == "p" }.copy(url = "file:///missing.jpg")
         val story = buildHikeRecap(hike.copy(photos = listOf(missing), routeSegments = emptyList()))
         val assets = prepareHikeRecap(context, story)
         assertTrue(assets.photos.isEmpty())
-        val privateStory = HikeRecap(hike, RouteReplayPath(hike.routeSegments), emptyList(), false)
-        val hidden = HikeRecap(story.hike.copy(title = "Other place"), story.path, emptyList(), false)
-        fun render(recap: HikeRecap): Bitmap {
-            val bitmap = Bitmap.createBitmap(VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888)
-            HikeRecapRenderer(context, recap, assets).draw(Canvas(bitmap), 1000)
-            return bitmap
+        val privateStory = buildHikeRecap(hike).copy(showMapAndTitle = false, sightings = emptyList(), weather = null)
+        val hidden = privateStory.copy(hike = hike.copy(title = "Other place"), path = story.path)
+        val excluded = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF00FF.toInt()) }
+        val loaded = HikeRecapRenderer(context, privateStory, assets.copy(photos = mapOf("p" to excluded), satellite = excluded))
+        val empty = HikeRecapRenderer(context, hidden, assets)
+        val actual = Bitmap.createBitmap(VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888)
+        val expected = Bitmap.createBitmap(VIDEO_WIDTH, VIDEO_HEIGHT, Bitmap.Config.ARGB_8888)
+        for (time in listOf(1000, privateStory.speciesAt + 1500, privateStory.finishAt + 1500)) {
+            loaded.draw(Canvas(actual), time)
+            empty.draw(Canvas(expected), time)
+            assertTrue("Excluded assets or title visible at $time ms", expected.sameAs(actual))
         }
-        assertTrue(render(privateStory).sameAs(render(hidden)))
+        actual.recycle()
+        expected.recycle()
+        excluded.recycle()
     }
 
     private fun Bitmap.save(name: String) {

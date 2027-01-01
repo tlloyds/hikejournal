@@ -95,13 +95,18 @@ private fun RecapPlayer(story: HikeRecap, assets: HikeRecapAssets, onDismiss: ()
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
     val available = remember(story, assets) { story.sightings.filter { it.photo.id in assets.photos } }
     var showMap by remember { mutableStateOf(true) }
+    var showWeather by remember { mutableStateOf(story.weather != null) }
     val allIds = remember(available) { available.map { it.photo.id }.toSet() }
     var included by remember { mutableStateOf(allIds) }
     var options by remember { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    val recap = remember(showMap, included) {
-        HikeRecap(story.hike, story.path, available.filter { it.photo.id in included }, showMap)
+    val recap = remember(showMap, included, showWeather) {
+        story.copy(
+            sightings = available.filter { it.photo.id in included },
+            showMapAndTitle = showMap,
+            weather = story.weather.takeIf { showWeather },
+        )
     }
     val renderer = remember(recap) { HikeRecapRenderer(context, recap, assets) }
     val duration = recap.durationMillis
@@ -136,7 +141,7 @@ private fun RecapPlayer(story: HikeRecap, assets: HikeRecapAssets, onDismiss: ()
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
             val width = minOf(maxWidth, maxHeight * 9f / 16f)
             Canvas(Modifier.width(width).aspectRatio(9f / 16f).semantics {
-                contentDescription = recap.frame(position).stop?.name ?: recap.title
+                contentDescription = recap.describeFrame(position)
             }) {
                 val canvas = drawContext.canvas.nativeCanvas
                 canvas.save()
@@ -179,6 +184,11 @@ private fun RecapPlayer(story: HikeRecap, assets: HikeRecapAssets, onDismiss: ()
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Your video is a silent portrait MP4. Maps and photos can reveal where you hiked.")
                     RecapSwitch(if (story.mapped) "Include route and hike title" else "Include hike title", showMap) { showMap = it }
+                    if (story.weather != null) {
+                        RecapSwitch("Include trail weather", showWeather) { showWeather = it }
+                    } else if (!story.hike.isStandalone) {
+                        Text("To include weather, add historical weather to the hike first.", style = MaterialTheme.typography.bodySmall)
+                    }
                     if (available.isNotEmpty()) {
                         RecapSwitch("Include sighting photos (${included.size})", included.isNotEmpty()) {
                             included = if (it) allIds else emptySet()
