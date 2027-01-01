@@ -20,11 +20,16 @@ internal data class HikeRecapAssets(
     val track: List<List<ShareRoutePoint>>,
 )
 
-/** Freeze the same imagery for the player and MP4. No tile or photo requests during playback. */
-internal suspend fun prepareHikeRecap(context: Context, recap: HikeRecap): HikeRecapAssets = coroutineScope {
-    val photos = recap.sightings.map { stop ->
+/** Decode only the chosen photos. Reuse unchanged bitmaps when editing a recap. */
+internal suspend fun loadRecapPhotos(
+    context: Context,
+    sightings: List<RecapSighting>,
+    existing: Map<String, Bitmap> = emptyMap(),
+): Map<String, Bitmap> = coroutineScope {
+    sightings.map { stop ->
         async(Dispatchers.IO) {
             val photo = stop.photo
+            existing[photo.id]?.let { return@async photo.id to it }
             val urls = listOf(photo.url, photo.thumbnailUrl).filter(String::isNotBlank).distinct()
             val bitmap = withTimeoutOrNull(12_000) {
                 urls.firstNotNullOfOrNull { url ->
@@ -34,7 +39,12 @@ internal suspend fun prepareHikeRecap(context: Context, recap: HikeRecap): HikeR
             }
             bitmap?.let { photo.id to it }
         }
-    }
+    }.awaitAll().filterNotNull().toMap()
+}
+
+/** Freeze the same imagery for the player and MP4. No tile or photo requests during playback. */
+internal suspend fun prepareHikeRecap(context: Context, recap: HikeRecap): HikeRecapAssets = coroutineScope {
+    val photos = async { loadRecapPhotos(context, recap.sightings) }
     val segments = recap.path.routeSegments
     val bounds = shareRouteBounds(segments)
     val map = if (bounds != null && bounds.north < 85 && bounds.south > -85 && bounds.east - bounds.west < 180) {
@@ -61,5 +71,5 @@ internal suspend fun prepareHikeRecap(context: Context, recap: HikeRecap): HikeR
                 .map { segment -> segment.map { it.copy(y = it.y + 280f) } }
         }
     }
-    HikeRecapAssets(photos.awaitAll().filterNotNull().toMap(), map?.bitmap, track)
+    HikeRecapAssets(photos.await(), map?.bitmap, track)
 }

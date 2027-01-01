@@ -248,7 +248,7 @@ internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap,
         val frame = recap.frame(millis)
         val stop = frame.stop
         val located = recap.mapped && stop?.progress != null
-        val edge = min(frame.stopMillis, RECAP_STOP_MS - frame.stopMillis)
+        val edge = min(frame.stopMillis, recap.stopDuration - frame.stopMillis)
         val focus = if (located) ease(edge / 650f) else 0f
         val open = if (stop != null) ease((edge - if (located) 600 else 0) / 500f) else 0f
         val image = stop?.let { assets.photos[it.photo.id] }
@@ -273,12 +273,13 @@ internal class HikeRecapRenderer(context: Context, private val recap: HikeRecap,
             iris.rewind()
             iris.addCircle(origin.x, origin.y, 1040f * open, Path.Direction.CW)
             clipPath(iris)
-            photo(image, 1f + .055f * frame.stopMillis / RECAP_STOP_MS)
+            photo(image, 1f + .055f * frame.stopMillis / recap.stopDuration)
             gradient()
             val rise = 42f * (1f - open)
             val index = recap.sightings.indexOf(stop) + 1
             val mile = if (located) "   ·   " + String.format(Locale.US, "%.2f MI", recap.miles * frame.progress) else ""
-            heading(stop.name, 1065f + rise, "SIGHTING  $index / ${recap.sightings.size}$mile")
+            val label = if (stop.identified) "SIGHTING" else "PHOTO"
+            heading(stop.displayName, 1065f + rise, "$label  $index / ${recap.sightings.size}$mile")
             line(stop.scientificName, 1128f + rise, 34f, cream, serif = true)
             restore()
         }

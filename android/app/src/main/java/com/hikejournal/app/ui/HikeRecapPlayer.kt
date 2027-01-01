@@ -7,12 +7,8 @@ import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityManager
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -20,12 +16,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -83,39 +76,48 @@ internal fun HikeRecapDialog(hike: Hike, onDismiss: () -> Unit) {
                     TextButton(onDismiss) { Text("Cancel", color = WrappedLime) }
                 }
             } else {
-                key(ready) { RecapPlayer(ready.story, ready.assets, onDismiss) }
+                key(ready.story) {
+                    RecapPlayer(ready.story, ready.assets, bounds, onDismiss) {
+                        prepared = ready.copy(assets = it)
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun RecapPlayer(story: HikeRecap, assets: HikeRecapAssets, onDismiss: () -> Unit) {
+private fun RecapPlayer(
+    story: HikeRecap,
+    assets: HikeRecapAssets,
+    bounds: Modifier,
+    onDismiss: () -> Unit,
+    updateAssets: (HikeRecapAssets) -> Unit,
+) {
     val context = LocalContext.current
     val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    val available = remember(story, assets) { story.sightings.filter { it.photo.id in assets.photos } }
-    var showMap by remember { mutableStateOf(true) }
-    var showWeather by remember { mutableStateOf(story.weather != null) }
-    val allIds = remember(available) { available.map { it.photo.id }.toSet() }
-    var included by remember { mutableStateOf(allIds) }
+    var settings by remember { mutableStateOf(RecapOptions(story.photos, true, story.weather != null)) }
     var options by remember { mutableStateOf(false) }
+    var pending by remember { mutableStateOf<RecapOptions?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(false) }
-    val recap = remember(showMap, included, showWeather) {
+    val recap = remember(settings, assets) {
+        val requested = settings.photos
+        val loaded = requested.ids.filter { it in assets.photos }
         story.copy(
-            sightings = available.filter { it.photo.id in included },
-            showMapAndTitle = showMap,
-            weather = story.weather.takeIf { showWeather },
+            photos = if (loaded.size == requested.ids.size) requested else requested.choose(loaded),
+            showMapAndTitle = settings.showMap,
+            weather = story.weather.takeIf { settings.showWeather },
         )
     }
-    val renderer = remember(recap) { HikeRecapRenderer(context, recap, assets) }
+    val renderer = remember(recap, assets) { HikeRecapRenderer(context, recap, assets) }
     val duration = recap.durationMillis
     var position by remember(recap) { mutableIntStateOf(0) }
     var paused by remember {
         val accessibility = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
         mutableStateOf(accessibility.isTouchExplorationEnabled || !ValueAnimator.areAnimatorsEnabled())
     }
-    val playing = !paused && !options && !exporting && lifecycle == Lifecycle.State.RESUMED
+    val playing = !paused && !options && pending == null && !exporting && lifecycle == Lifecycle.State.RESUMED
     LaunchedEffect(recap, playing) {
         if (!playing) return@LaunchedEffect
         val from = position
@@ -150,6 +152,11 @@ private fun RecapPlayer(story: HikeRecap, assets: HikeRecapAssets, onDismiss: ()
                 canvas.restore()
             }
         }
+        if (recap.sightings.size != settings.photos.ids.size) {
+            Text("Some photos couldn’t load. Open Options to retry or choose others.",
+                style = MaterialTheme.typography.bodySmall, color = WrappedLime,
+                modifier = Modifier.padding(horizontal = 20.dp))
+        }
         Slider(position.toFloat(), { paused = true; position = it.toInt() },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).semantics { contentDescription = "Seek recap" },
             valueRange = 0f..duration.toFloat(),
@@ -179,40 +186,21 @@ private fun RecapPlayer(story: HikeRecap, assets: HikeRecapAssets, onDismiss: ()
         }
     }
     if (options) {
-        AlertDialog(onDismissRequest = { options = false }, title = { Text("Hike Recap options") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Your video is a silent portrait MP4. Maps and photos can reveal where you hiked.")
-                    RecapSwitch(if (story.mapped) "Include route and hike title" else "Include hike title", showMap) { showMap = it }
-                    if (story.weather != null) {
-                        RecapSwitch("Include trail weather", showWeather) { showWeather = it }
-                    } else if (!story.hike.isStandalone) {
-                        Text("To include weather, add historical weather to the hike first.", style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (available.isNotEmpty()) {
-                        RecapSwitch("Include sighting photos (${included.size})", included.isNotEmpty()) {
-                            included = if (it) allIds else emptySet()
-                        }
-                        for (stop in available) {
-                            val id = stop.photo.id
-                            Row(Modifier.fillMaxWidth().toggleable(id in included, role = Role.Checkbox) {
-                                included = if (it) included + id else included - id
-                            }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Image(assets.photos.getValue(id).asImageBitmap(), null, Modifier.size(44.dp),
-                                    contentScale = ContentScale.Crop)
-                                Text(stop.name, Modifier.weight(1f).padding(horizontal = 10.dp))
-                                Checkbox(id in included, onCheckedChange = null)
-                            }
-                        }
-                    }
-                    when {
-                        available.size < story.sightings.size -> Text("Some photos couldn’t load and were left out.")
-                        available.isEmpty() -> Text("No photos with confirmed identifications on this hike.")
-                        else -> Text("Choose from up to $MAX_RECAP_SIGHTINGS species. Photos without a route match play at the end.")
-                    }
-                }
-            },
-            confirmButton = { TextButton({ options = false }) { Text("Done") } })
+        RecapOptionsDialog(story, settings, assets, bounds, onCancel = { options = false }) { changes ->
+            options = false
+            if (changes != settings || recap.sightings.size != settings.photos.ids.size) pending = changes
+        }
+    }
+    pending?.let { changes ->
+        LaunchedEffect(changes) {
+            val loaded = loadRecapPhotos(context, changes.photos.selected, assets.photos)
+            updateAssets(assets.copy(photos = loaded))
+            settings = changes
+            pending = null
+        }
+        AlertDialog(onDismissRequest = { pending = null },
+            text = { Text("Preparing photos…") },
+            confirmButton = { TextButton({ pending = null }) { Text("Cancel") } })
     }
     if (exporting) {
         var progress by remember { mutableFloatStateOf(0f) }
@@ -247,15 +235,6 @@ private fun RecapPlayer(story: HikeRecap, assets: HikeRecapAssets, onDismiss: ()
             text = { Text("Check your free space and try again.") },
             confirmButton = { TextButton({ error = false; exporting = true }) { Text("Retry") } },
             dismissButton = { TextButton({ error = false }) { Text("Cancel") } })
-    }
-}
-
-@Composable
-private fun RecapSwitch(label: String, checked: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().toggleable(checked, role = Role.Switch, onValueChange = change),
-        verticalAlignment = Alignment.CenterVertically) {
-        Text(label, Modifier.weight(1f))
-        Switch(checked, onCheckedChange = null)
     }
 }
 

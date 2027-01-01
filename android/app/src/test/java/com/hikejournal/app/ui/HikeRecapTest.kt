@@ -47,7 +47,7 @@ class HikeRecapTest {
         assertEquals(.75f, story.sightings.last().progress!!, .0001f)
     }
 
-    @Test fun usesDistinctConfirmedPhotosWithMappedExamplesFirstAndScientificFallback() {
+    @Test fun retainsDistinctPhotosOfTheSameSpeciesAndUsesScientificFallback() {
         val fern = photo("fern", .11, "Fern")
         val recap = buildHikeRecap(hike.copy(photos = listOf(
             photo("unlocated", null), photo("gap", .05), photo("duplicate", null, "fern"),
@@ -59,9 +59,9 @@ class HikeRecapTest {
             photo("primary", .003).copy(species = listOf(SpeciesLabel("Oak", "", "confirmed", false),
                 SpeciesLabel("unknown", "Quercus alba", "confirmed", true))),
         )))
-        assertEquals(listOf("Quercus alba", "Fern", "gap", "unlocated"), recap.sightings.map { it.name })
+        assertEquals(listOf("Quercus alba", "Fern", "fern", "gap", "unlocated"), recap.sightings.map { it.name })
         assertTrue(recap.sightings.last().progress == null)
-        assertEquals(recap.speciesAt - RECAP_STOP_MS * 2, recap.stopAt(2))
+        assertEquals(recap.speciesAt - RECAP_STOP_MS * 3, recap.stopAt(2))
     }
 
     @Test fun pausesAtEachSightingThenResumesAndFinishesWithTotals() {
@@ -79,15 +79,70 @@ class HikeRecapTest {
         assertEquals(listOf("4.10", "1h", "14:38", "5", "10"), recap.totals.map { it.first })
     }
 
-    @Test fun capsHighlightsAcrossTheTrailAndHandlesOneRemainingSlot() {
+    @Test fun randomSixCanBeResizedOrReshuffledWithoutChangingRouteOrder() {
         val photos = List(40) { photo("plant$it", it / 4000.0) }
-        val recap = buildHikeRecap(hike.copy(photos = photos.reversed()))
-        assertEquals(MAX_RECAP_SIGHTINGS, recap.sightings.size)
-        assertEquals("plant0", recap.sightings.first().name)
-        assertEquals("plant39", recap.sightings.last().name)
-        assertTrue(recap.durationMillis < 60_000)
-        val mix = photos.take(5) + listOf(photo("bird", null), photo("moss", .05))
-        assertEquals(6, buildHikeRecap(hike.copy(photos = mix)).sightings.size)
+        val recap = buildHikeRecap(hike.copy(photos = photos.reversed(), weather = weather))
+        val picks = recap.photos
+        assertEquals(6, recap.sightings.size)
+        assertEquals(40, picks.eligible.size)
+        val other = picks.shuffle(kotlin.random.Random(7))
+        assertNotEquals(picks.ids.toSet(), other.ids.toSet())
+        assertEquals(picks.ids.toSet(), picks.resize(8).resize(6).ids.toSet())
+        assertTrue(picks.resize(-1).selected.isEmpty())
+        assertEquals(8, picks.resize(9).selected.size)
+        for (n in 0..8) {
+            val story = recap.copy(photos = picks.resize(n).shuffle())
+            assertEquals(n, story.sightings.distinctBy { it.photo.id }.size)
+            assertEquals(story.sightings.sortedBy { it.progress }, story.sightings)
+            assertTrue(story.durationMillis < 60_000)
+            assertEquals(0, story.durationMillis % 50)
+            for (i in story.sightings.indices) {
+                val start = story.stopAt(i)
+                assertEquals(story.sightings[i], story.frame(start).stop)
+                assertEquals(story.sightings[i], story.frame(start + story.stopDuration - 1).stop)
+                assertNotEquals(story.sightings[i], story.frame(start + story.stopDuration).stop)
+            }
+            assertEquals(0, story.frame(story.speciesAt).speciesMillis)
+            assertEquals(recap.stats, story.stats)
+        }
+    }
+
+    @Test fun manualPicksCanReachTheWholeHikeAndAreLimitedToEightUniqueEligiblePhotos() {
+        val photos = List(14) { photo("oak$it", it / 2000.0, "Oak") } + photo("tail", null)
+        val options = buildHikeRecap(hike.copy(photos = photos)).photos
+        val manual = options.choose(listOf("foreign", "tail", "oak13", "oak13", "oak3"))
+        assertEquals(listOf("oak3", "oak13", "tail"), manual.selected.map { it.photo.id })
+        assertEquals(8, options.choose(photos.map { it.id }).selected.size)
+        assertTrue(manual.choose(emptyList()).selected.isEmpty())
+        assertTrue(manual.resize(4).ids.containsAll(manual.ids))
+    }
+
+    @Test fun noIdsAreOptInAndNeverPublishGuessesOrCaptions() {
+        val entries = listOf(photo("a", .01).copy(species = emptyList()),
+            photo("b", .002).copy(species = listOf(SpeciesLabel("Secret guess", "", "suggested", true))),
+            photo("c", null, "Unknown Species"), photo("v", .01).copy(contentType = "video/mp4"),
+            photo("empty", .01).copy(url = "", species = emptyList()), photo("foreign", .01).copy(hikeId = "b"))
+        val story = buildHikeRecap(hike.copy(photos = entries, speciesCount = 0))
+        assertTrue(story.photos.eligible.isEmpty())
+        assertTrue(story.photos.choose(listOf("a")).ids.isEmpty())
+        val picks = story.photos.allowWithoutIds(true)
+        assertEquals(listOf("b", "a", "c"), picks.selected.map { it.photo.id })
+        val replay = story.copy(photos = picks)
+        assertEquals(0, replay.stats.speciesCount)
+        assertEquals("Trail moment", replay.describeFrame(replay.stopAt(0) + 10))
+        assertTrue(replay.sightings.all { it.name.isEmpty() && it.scientificName.isEmpty() })
+        assertTrue(picks.allowWithoutIds(false).ids.isEmpty())
+        assertTrue(picks.resize(0).allowWithoutIds(false).allowWithoutIds(true).ids.isEmpty())
+    }
+
+    @Test fun filteringManualPicksDoesNotSubstituteOtherPhotos() {
+        val data = listOf(photo("oak", .01), photo("bird", .02), photo("sky", null).copy(species = emptyList()))
+        val all = buildHikeRecap(hike.copy(photos = data)).photos.allowWithoutIds(true)
+        val manual = all.choose(listOf("sky", "bird"))
+        assertEquals(listOf("bird"), manual.allowWithoutIds(false).ids)
+        assertEquals(listOf("bird"), manual.allowWithoutIds(false).allowWithoutIds(true).ids)
+        assertFalse(all.canShuffle)
+        assertNotEquals(manual.ids.toSet(), manual.shuffle().ids.toSet())
     }
 
     @Test fun hidesLocationAndSkipsUnusedTimeWithNoMapOrNoSightings() {
@@ -95,7 +150,7 @@ class HikeRecapTest {
         assertTrue(route.mapped)
         assertTrue(route.sightings.isEmpty())
         assertEquals(.5f, route.frame(RECAP_INTRO_MS + 6000).progress)
-        val hidden = HikeRecap(hike, route.path, listOf(RecapSighting(photo("Oak", .005), "Oak", "", .5f)), false)
+        val hidden = HikeRecap(hike, route.path, RecapPhotos.initial(listOf(RecapSighting(photo("Oak", .005), "Oak", "", .5f))), false)
         assertFalse(hidden.mapped)
         assertFalse(hidden.title.contains(hike.title))
         assertEquals(RECAP_INTRO_MS, hidden.stopAt(0))
@@ -157,7 +212,8 @@ class HikeRecapTest {
             photo("d", null).copy(species = listOf(bird.copy(taxonId = 5, status = "suggested"))),
             photo("e", null, "Unknown"), photo("video", null).copy(contentType = "video/mp4"))
         val data = hike.copy(speciesCount = 0, photoCount = 6, photos = entries + photo("foreign", null).copy(hikeId = "b"))
-        val recap = buildHikeRecap(data).copy(sightings = emptyList(), showMapAndTitle = false)
+        val story = buildHikeRecap(data)
+        val recap = story.copy(photos = story.photos.resize(0), showMapAndTitle = false)
         assertEquals(3, recap.stats.speciesCount)
         assertEquals(3, recap.stats.identifiedPhotos)
         assertEquals(listOf("plants" to 2, "birds" to 1), recap.stats.groups)

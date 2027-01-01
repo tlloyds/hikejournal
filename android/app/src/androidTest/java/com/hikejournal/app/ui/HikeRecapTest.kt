@@ -94,11 +94,11 @@ class HikeRecapTest {
         rule.onNodeWithText("Options").performClick()
         rule.onNodeWithText("Include route and hike title").performClick().assertIsOff()
         rule.onNodeWithText("Include trail weather").performScrollTo().performClick().assertIsOff()
-        rule.onNodeWithText("Swamp smartweed").performScrollTo().performClick().assertIsOff()
-        rule.onNodeWithText("Include sighting photos (0)").performScrollTo().assertIsOff().performClick()
-        rule.onNodeWithText("Swamp smartweed").performScrollTo().assertIsOn()
-        rule.onNodeWithText("Include sighting photos (1)").performScrollTo().assertIsOn().performClick()
-        rule.onNodeWithText("Include sighting photos (0)").assertIsOff()
+        rule.onNodeWithContentDescription("Fewer photos").performScrollTo().performClick()
+        rule.onNodeWithContentDescription("0 of 8 photos selected").assertIsDisplayed()
+        rule.onNodeWithContentDescription("More photos").performClick()
+        rule.onNodeWithContentDescription("1 of 8 photos selected").assertIsDisplayed()
+        rule.onNodeWithContentDescription("Fewer photos").performClick()
         rule.onNodeWithText("Done").performClick()
         rule.onNodeWithContentDescription("A day on the trail").assertIsDisplayed()
         val monitor = instrumentation.addMonitor(IntentFilter(Intent.ACTION_CHOOSER),
@@ -113,10 +113,85 @@ class HikeRecapTest {
         rule.onNodeWithText("Share 0 images").assertIsNotEnabled()
     }
 
-    @Test fun portraitVideoIncludesRouteSightingAndFinaleWithoutMetadata() = runBlocking {
-        val story = buildHikeRecap(hike)
+    private fun galleryHike(): Hike {
+        val source = hike.photos.first()
+        val photos = List(10) { index ->
+            val file = File(context.cacheDir, "moment-$index.jpg")
+            File(java.net.URI(source.url)).copyTo(file, overwrite = true)
+            source.copy(id = "moment-$index", url = file.toURI().toString(),
+                species = if (index == 8) emptyList() else source.species)
+        }
+        return hike.copy(photos = photos, photoCount = 10, speciesCount = 1)
+    }
+
+    @Test fun shufflePickEightAndReopenWithTheSameManualChoices() {
+        val data = galleryHike().copy(routeSegments = emptyList())
+        rule.setContent { HikeJournalTheme { HikeRecapDialog(data) {} } }
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("Options").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Seek recap").performSemanticsAction(SemanticsActions.SetProgress) { it(1000f) }
+        rule.onNodeWithText("Options").performClick()
+        rule.onNodeWithContentDescription("6 of 8 photos selected").assertExists()
+        rule.onNodeWithText("Allow photos without IDs").performScrollTo().assertIsOff().performClick()
+        rule.onNodeWithText("Shuffle").performScrollTo().assertIsEnabled().performClick()
+        repeat(2) { rule.onNodeWithContentDescription("More photos").performScrollTo().performClick() }
+        rule.onNodeWithContentDescription("More photos").assertIsNotEnabled()
+        if (capture) {
+            android.os.SystemClock.sleep(500)
+            instrumentation.uiAutomation.takeScreenshot().save("options")
+        }
+        rule.onNodeWithText("Choose photos").performScrollTo().performClick()
+        rule.onNodeWithText("Clear").performClick()
+        fun tile(index: Int) = rule.onNodeWithContentDescription(", photo $index of 10", substring = true)
+        val grid = rule.onNode(hasScrollToIndexAction())
+        grid.performScrollToIndex(8)
+        tile(9).performClick()
+        grid.performScrollToIndex(0)
+        for (i in 1..7) tile(i).performClick()
+        tile(8).assertIsNotEnabled()
+        tile(9).assertIsSelected()
+        if (capture) {
+            android.os.SystemClock.sleep(450)
+            instrumentation.uiAutomation.takeScreenshot().save("picker")
+        }
+        rule.onNodeWithText("Use 8 photos").assertIsDisplayed().performClick()
+        rule.onNodeWithText("Done").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("0:00 / 0:46").fetchSemanticsNodes().isNotEmpty() }
+        rule.onNodeWithContentDescription("Seek recap").performSemanticsAction(SemanticsActions.SetProgress) {
+            it(34_500f)
+        }
+        rule.onNodeWithContentDescription("Trail moment").assertIsDisplayed()
+        rule.onNodeWithText("Options").performClick()
+        rule.onNodeWithText("Choose photos").performScrollTo().performClick()
+        grid.performScrollToIndex(8)
+        tile(9).assertIsSelected()
+        tile(8).assertIsNotSelected()
+        rule.onNodeWithText("Clear").performClick()
+        rule.onNodeWithText("Cancel").performClick()
+        rule.onNodeWithText("Allow photos without IDs").performScrollTo().assertIsOn().performClick()
+        rule.onNodeWithContentDescription("7 of 8 photos selected").assertExists()
+        rule.onNodeWithText("Done").performClick()
+        rule.waitUntil(10_000) { rule.onAllNodesWithText("0:00 / 0:45").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test fun replacingTheSelectionLoadsOnlyChosenPhotosAndReusesExistingImages() = runBlocking {
+        val story = buildHikeRecap(galleryHike())
+        val before = loadRecapPhotos(context, story.sightings)
+        val newIds = listOf(story.photos.ids.first(), "moment-8")
+        val changed = story.photos.allowWithoutIds(true).choose(newIds)
+        val loaded = loadRecapPhotos(context, changed.selected, before)
+        assertEquals(newIds.toSet(), loaded.keys)
+        assertSame(before.getValue(newIds.first()), loaded.getValue(newIds.first()))
+        assertTrue(loadRecapPhotos(context, emptyList(), loaded).isEmpty())
+    }
+
+    @Test fun portraitVideoIncludesEightChosenPhotosAndFinaleWithoutMetadata() = runBlocking {
+        val original = buildHikeRecap(galleryHike())
+        val ids = (1..8).map { "moment-$it" }
+        val story = original.copy(photos = original.photos.allowWithoutIds(true).choose(ids))
         val assets = prepareHikeRecap(context, story)
-        assertNotNull(assets.photos["p"])
+        assertEquals(ids.toSet(), assets.photos.keys)
+        assertEquals(58_000, story.durationMillis)
+        assertEquals("Trail moment", story.describeFrame(story.stopAt(7) + 1800))
         assertTrue(assets.track.single().all { it.x in 0f..720f && it.y in 0f..1280f })
         val file = newRecapFile(context, "mp4")
         val reader = MediaMetadataRetriever()
@@ -134,7 +209,9 @@ class HikeRecapTest {
             val travel = frame(story.routeAt + 2000)
             val species = frame(story.speciesAt + 2500)
             val sighting = frame(story.stopAt(0) + 1800)
+            val unidentified = frame(story.stopAt(7) + 1800)
             val end = frame(story.durationMillis - 500)
+            assertFalse(sighting.sameAs(unidentified))
             assertFalse(travel.sameAs(weather))
             assertFalse(species.sameAs(sighting))
             assertFalse(species.sameAs(end))
@@ -145,6 +222,7 @@ class HikeRecapTest {
                 species.save("species")
                 travel.save("travel")
                 sighting.save("sighting")
+                unidentified.save("unidentified")
                 end.save("end")
                 frame(1000).save("intro")
                 frame(story.stopAt(0) + 600).save("pin")
@@ -182,7 +260,8 @@ class HikeRecapTest {
         val story = buildHikeRecap(hike.copy(photos = listOf(missing), routeSegments = emptyList()))
         val assets = prepareHikeRecap(context, story)
         assertTrue(assets.photos.isEmpty())
-        val privateStory = buildHikeRecap(hike).copy(showMapAndTitle = false, sightings = emptyList(), weather = null)
+        val original = buildHikeRecap(hike)
+        val privateStory = original.copy(showMapAndTitle = false, photos = original.photos.resize(0), weather = null)
         val hidden = privateStory.copy(hike = hike.copy(title = "Other place"), path = story.path)
         val excluded = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFFFF00FF.toInt()) }
         val loaded = HikeRecapRenderer(context, privateStory, assets.copy(photos = mapOf("p" to excluded), satellite = excluded))

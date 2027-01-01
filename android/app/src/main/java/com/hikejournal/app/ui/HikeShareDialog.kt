@@ -950,6 +950,7 @@ internal fun SharePhotoTile(
     enabled: Boolean,
     onClick: () -> Unit,
     label: String = photo.caption.ifBlank { "Hike photo" },
+    imageUrl: String = photo.url,
 ) {
     Box(
         Modifier
@@ -966,7 +967,7 @@ internal fun SharePhotoTile(
             ),
     ) {
         AsyncImage(
-            model = photo.url,
+            model = imageUrl,
             contentDescription = label,
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize().background(MossSoft),

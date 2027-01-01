@@ -50,7 +50,7 @@ internal fun WeatherSnapshot.recapWeather(): RecapWeather? {
     return RecapWeather(condition, temperature, details, credit)
 }
 
-/** The whole journal entry supplies the numbers, independent of the six selected photo stops. */
+/** The whole journal entry supplies the numbers, independent of the selected photo stops. */
 internal data class HikeRecapStats(
     val speciesCount: Int,
     val identifiedPhotos: Int,
