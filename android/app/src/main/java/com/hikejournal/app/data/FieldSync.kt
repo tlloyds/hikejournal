@@ -447,6 +447,7 @@ private suspend fun invalidateHikeDeletionCaches(context: Context, hikeId: Strin
                         file.name == "species.json" ||
                         file.name.startsWith("species-") ||
                         file.name == "sightings.json" ||
+                        file.name.startsWith("briefing-") ||
                         file.name.startsWith("nearby-") ||
                         file.name.startsWith("quest-sightings-")
                 }

@@ -779,6 +779,7 @@ data class BriefingItem(
     val wikipediaUrl: String,
     val wikipediaSummary: String,
     val pendingCredit: Boolean,
+    val personalDays: Int = 0,
 )
 
 fun BriefingItem.toDiscoveryTaxon(): DiscoveryTaxon = DiscoveryTaxon(
@@ -804,6 +805,7 @@ fun BriefingItem.toDiscoveryTaxon(): DiscoveryTaxon = DiscoveryTaxon(
     matchReason = reasons.joinToString("\n\n"),
     focusOrder = null,
     pendingCredit = pendingCredit,
+    personalDays = personalDays,
 )
 
 data class BriefingSection(val title: String, val items: List<BriefingItem>)
@@ -830,6 +832,7 @@ data class FieldBriefing(
     val sections: List<BriefingSection>,
     val researchQuestions: List<BriefingResearchQuestion> = emptyList(),
     val guidance: String,
+    val sourceProvider: String = "iNaturalist",
 )
 
 data class DiscoveryArea(
@@ -876,6 +879,7 @@ data class DiscoveryTaxon(
     val matchReason: String,
     val focusOrder: Int?,
     val pendingCredit: Boolean,
+    val personalDays: Int = 0,
 )
 
 data class DiscoveryProgress(
@@ -2361,6 +2365,8 @@ fun parseFieldBriefing(json: String): FieldBriefing {
     val sections = root.optJSONArray("sections") ?: JSONArray()
     val questions = root.optJSONArray("research_questions") ?: JSONArray()
     return FieldBriefing(
+        sourceProvider = root.optJSONObject("source")?.optString("provider")?.takeIf(String::isNotBlank)
+            ?: "iNaturalist",
         areaId = area.optString("id"),
         areaName = area.optString("name", "Selected place"),
         latitude = area.optNullableDouble("lat"),
@@ -2396,6 +2402,7 @@ fun parseFieldBriefing(json: String): FieldBriefing {
                         wikipediaUrl = item.optString("wikipedia_url"),
                         wikipediaSummary = item.optString("wikipedia_summary"),
                         pendingCredit = item.optBoolean("pending_credit"),
+                        personalDays = item.optInt("personal_days"),
                     )
                 },
             )
@@ -2486,6 +2493,7 @@ private fun parseDiscoveryTaxa(root: JSONObject): List<DiscoveryTaxon> {
             matchReason = item.optString("match_reason"),
             focusOrder = item.optNullableInt("focus_order"),
             pendingCredit = item.optBoolean("pending_credit"),
+            personalDays = item.optInt("personal_days"),
         )
     }
 }

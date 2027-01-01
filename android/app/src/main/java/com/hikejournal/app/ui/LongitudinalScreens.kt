@@ -723,7 +723,7 @@ internal fun FieldBriefingScreen(
                     Text("BRIEFING SCOPE", style = MaterialTheme.typography.labelMedium, color = TrailText)
                     Text(
                         listOf(
-                            "Nearby iNaturalist reports",
+                            briefing.sourceProvider.replace("HikeJournal", "Your journal"),
                             "within ${briefing.radiusKm} km",
                             briefing.periodLabel,
                         ).filter(String::isNotBlank).joinToString(" · "),
@@ -939,7 +939,7 @@ private fun BriefingRow(
             if (item.taxonId != null) {
                 TextButton(onClick = onOpenSightings) {
                     Icon(Icons.Rounded.Map, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Text("Map sightings", modifier = Modifier.padding(start = 6.dp))
+                    Text("iNaturalist map", modifier = Modifier.padding(start = 6.dp))
                 }
             }
         }

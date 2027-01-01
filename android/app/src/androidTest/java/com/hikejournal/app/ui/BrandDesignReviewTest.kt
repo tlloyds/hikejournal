@@ -140,6 +140,8 @@ class BrandDesignReviewTest {
     @Composable private fun FieldGuide(
         records: List<SpeciesRecord>,
         preferences: SpeciesCollectionPreferences = SpeciesCollectionPreferences(),
+        nearby: NearbySpecies? = null,
+        onSave: (List<Long>) -> Unit = {},
         loadSpecies: suspend (String, Boolean) -> SpeciesRecord = { key, _ -> records.first { it.key == key } },
         onPreferences: (SpeciesCollectionPreferences) -> Unit = {},
     ) {
@@ -147,13 +149,13 @@ class BrandDesignReviewTest {
             SpeciesIndexScreen(
                 species = records, hikes = listOf(hike), locations = emptyList(), locationsLoading = false,
                 fieldChecklists = emptyList(), unassignedFieldChecklists = emptyList(), unassignedChecklistNeedsReview = false,
-                discoveryAreas = emptyList(), nearbySpecies = null, quests = emptyList(),
+                discoveryAreas = emptyList(), nearbySpecies = nearby, quests = emptyList(),
                 questMapQuest = null, questMapTaxon = null, questSightingsMap = null, initialNearbyAreaName = null,
                 loading = false, discoveryLoading = false, savingQuest = false, offline = false, discoveryNotice = null,
                 questMapLoading = false, questMapNotice = null, onRefresh = {}, onRefreshDiscovery = {}, onOpenDiscovery = {},
                 onOpenChecklists = {}, onCreateChecklist = { _, _ -> null }, onUpdateChecklist = {},
                 onDeleteChecklist = {}, onAdoptUnassignedChecklists = {}, searchChecklistSpecies = { emptyList() },
-                onLoadNearby = { _, _, _, _, _, _, _ -> }, onSaveQuest = { _, _, _, _ -> }, onSaveQuestFocus = { _, _ -> },
+                onLoadNearby = { _, _, _, _, _, _, _ -> }, onSaveQuest = { _, _, ids, _ -> onSave(ids) }, onSaveQuestFocus = { _, _ -> },
                 onRenameQuest = { _, _ -> }, onArchiveQuest = {}, onDeleteQuest = {}, onOpenNearbyMap = { _, _ -> },
                 onOpenQuestMap = { _, _ -> }, onRefreshQuestMap = {}, onCloseQuestMap = {}, onInitialAreaConsumed = {},
                 collectionPreferences = preferences, onCollectionPreferencesChange = onPreferences,
@@ -169,6 +171,47 @@ class BrandDesignReviewTest {
         capture("02-field-guide")
         rule.onNodeWithText("FIELD QUESTS").performClick()
         rule.onNodeWithText("Field Quests").assertIsDisplayed()
+    }
+
+    @Test fun nearbyJournalSightingCanBeSelectedForAQuest() {
+        val nearby = parseNearbySpecies("""
+            {"area":{"id":"lake","name":"Lake Trail","radius_km":10},
+             "period":{"target_date":"2026-08-10","label":"Jul · Aug · Sep"},
+             "progress":{"total_count":1,"collected_count":1},
+             "taxa":[{"taxon_id":37,"common_name":"Limpkin","scientific_name":"Aramus guarauna",
+                      "personal_days":2,"collected":true,"frequency_band":"From your journal",
+                      "match_reason":"You recorded this near Lake Trail on 2 days.",
+                      "collection_photo_url":"$imageUrl"}]}
+        """)
+        var saved = emptyList<Long>()
+        rule.setContent { FieldGuide(listOf(species), nearby = nearby, onSave = { saved = it }) }
+        rule.onNodeWithText("NEARBY").performClick()
+        val list = rule.onNode(hasScrollToIndexAction())
+        list.performScrollToNode(hasText("Limpkin"))
+        rule.onNodeWithText("YOUR JOURNAL · 2 DAYS NEARBY").assertIsDisplayed()
+        rule.onNodeWithText("Limpkin").performClick()
+        rule.onNodeWithText("You recorded this near Lake Trail on 2 days.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("Close").performClick()
+        rule.onNodeWithText("Select").performClick()
+        rule.onNodeWithText("Save quest").performClick()
+        rule.runOnIdle { assertTrue(saved == listOf(37L)) }
+    }
+
+    @Test fun journalBriefingShowsSeasonalEvidenceAndPublicMapLabel() {
+        val briefing = parseFieldBriefing("""
+            {"area":{"name":"Lake Trail","radius_km":10},"target_date":"2026-08-10",
+             "period":{"label":"Jul · Aug · Sep"},"source":{"provider":"HikeJournal + iNaturalist"},
+             "sections":[{"title":"From your journal","items":[
+                {"key":"taxon:37","taxon_id":37,"common_name":"Limpkin","personal_days":2,
+                 "reference_photo":{"url":"$imageUrl"},"collected":true,"collection_photo_url":"$imageUrl",
+                 "reasons":["You recorded this near Lake Trail on 2 days."]}]}]}
+        """)
+        rule.setContent { HikeJournalTheme { FieldBriefingScreen(briefing, false, {}, {}, {}) } }
+        rule.onNodeWithText("Your journal + iNaturalist", substring = true).assertIsDisplayed()
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("iNaturalist map"))
+        rule.onNodeWithText("You recorded this near Lake Trail on 2 days.", substring = true).assertIsDisplayed()
+        rule.onNodeWithText("Species details").performClick()
+        rule.onNodeWithText("YOUR OBSERVATION").assertIsDisplayed()
     }
 
     @Test fun fieldGuideEdibleFilterKeepsSpeciesWithToxicParts() {

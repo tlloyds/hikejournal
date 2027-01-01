@@ -59,9 +59,28 @@ class SpeciesDiscoveryParserTest {
         assertEquals(1, nearby.progress.collectedCount)
         assertTrue(nearby.fromCache)
         assertEquals("Often reported", nearby.taxa.single().frequencyBand)
+        assertEquals(0, nearby.taxa.single().personalDays)
         assertEquals("cc-by", nearby.taxa.single().referencePhoto?.licenseCode)
         assertTrue(nearby.taxa.single().pendingCredit)
         assertFalse(nearby.taxa.single().collected)
+    }
+
+    @Test
+    fun `journal evidence survives nearby and saved quest reads without changing public counts`() {
+        val json = """
+            {"taxa":[
+                {"taxon_id":1,"personal_days":3,"observation_count":91,"collected":true},
+                {"taxon_id":2,"personal_days":2,"observation_count":0,"collected":true,
+                 "frequency_band":"From your journal","collection_photo_url":"mine.jpg","focus_order":1}
+            ]}
+        """.trimIndent()
+        val nearby = parseNearbySpecies(json)
+        val saved = parseFieldQuest(json)
+        assertEquals(nearby.taxa, saved.taxa)
+        assertEquals(listOf(3, 2), saved.taxa.map { it.personalDays })
+        assertEquals(listOf(91, 0), saved.taxa.map { it.observationCount })
+        assertEquals("mine.jpg", saved.taxa.last().collectionPhotoUrl)
+        assertEquals(1, saved.taxa.last().focusOrder)
     }
 
     @Test
@@ -104,6 +123,7 @@ class SpeciesDiscoveryParserTest {
             {
               "area":{"id":"trail-1","name":"Florida Trail","radius_km":10},
               "target_date":"2026-08-10",
+              "source":{"provider":"HikeJournal + iNaturalist"},
               "period":{"label":"Jul · Aug · Sep"},
               "sections":[{
                 "title":"Worth watching for",
@@ -114,6 +134,7 @@ class SpeciesDiscoveryParserTest {
                   "scientific_name":"Aphelocoma coerulescens",
                   "iconic_taxon_name":"Aves",
                   "reasons":["Often reported here."],
+                  "personal_days":5,
                   "nearby_rank":2,
                   "frequency_band":"Often reported",
                   "reference_photo":{"url":"https://example.test/jay.jpg","attribution":"© Naturalist","license_code":"cc-by"},
@@ -131,6 +152,8 @@ class SpeciesDiscoveryParserTest {
         val taxon = briefing.sections.single().items.single().toDiscoveryTaxon()
 
         assertEquals(123L, taxon.taxonId)
+        assertEquals(5, taxon.personalDays)
+        assertEquals("HikeJournal + iNaturalist", briefing.sourceProvider)
         assertEquals("Often reported", taxon.frequencyBand)
         assertEquals("A Florida endemic bird.", taxon.wikipediaSummary)
         assertEquals("https://example.test/my-jay.jpg", taxon.collectionPhotoUrl)

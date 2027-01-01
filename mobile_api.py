@@ -32,6 +32,7 @@ from supabase import Client
 from hike_journal.config import settings
 from hike_journal.domain.discovery import (
     DISCOVERY_ALGORITHM_VERSION,
+    JOURNAL_BAND,
     normalize_discovery_limit,
     normalize_radius,
     plain_text,
@@ -143,6 +144,7 @@ from hike_journal.public_pages import account_deletion_page, privacy_page, suppo
 from hike_journal.services.species_identification import select_shared_candidate
 from hike_journal.services.repositories import HikeJournalRepository
 from hike_journal.services.discovery import SpeciesDiscoveryService
+from hike_journal.services.personal_discovery import discovery_history
 from hike_journal.services.outdoor_conditions import OutdoorConditionsService
 from hike_journal.services.storage import StorageService
 from hike_journal.services.supabase_transport import build_supabase_client
@@ -1660,8 +1662,8 @@ def _require_discovery_enabled() -> None:
 def _discovery_collection_data(
     svc: Services,
 ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]]:
-    observations, photos_by_id, _ = _visible_species_data(svc)
-    return observations, photos_by_id
+    observations, photos_by_id, hikes_by_id = _visible_species_data(svc)
+    return discovery_history(observations, photos_by_id, hikes_by_id), photos_by_id
 
 
 def _quest_visible_for_context(quest: dict[str, Any], context: dict[str, Any]) -> bool:
@@ -4543,7 +4545,7 @@ def get_field_briefing(
     place_hike_ids = {
         str(hike.get("id") or "")
         for hike in _visible_hikes(svc.repository)
-        if any(str(tag.get("id") or "") == location_id for tag in hike.get("location_tags") or [])
+        if any(str(tag.get("id") or "") == area["id"] for tag in hike.get("location_tags") or [])
     }
     context = _user_context()
     quests = svc.repository.list_species_quests(
@@ -4554,7 +4556,7 @@ def get_field_briefing(
     briefing = build_field_briefing(
         target_date=target_date,
         nearby_taxa=nearby.get("taxa") or [],
-        observations=_dated_visible_observations(svc),
+        observations=observations,
         place_hike_ids=place_hike_ids,
         active_quest_taxon_ids=active_quest_taxon_ids,
         limit=limit,
@@ -4563,6 +4565,8 @@ def get_field_briefing(
         item
         for section in briefing.get("sections") or []
         for item in section.get("items") or []
+        # Do not initiate external lookups for private-only discoveries.
+        if item.get("frequency_band") != JOURNAL_BAND
     ]
     enriched_by_key = {
         str(item.get("key") or ""): item

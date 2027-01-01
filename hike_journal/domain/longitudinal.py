@@ -6,7 +6,7 @@ from typing import Any, Iterable
 
 
 MONTH_LABELS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
-BRIEFING_ALGORITHM_VERSION = "personal-season-v2"
+BRIEFING_ALGORITHM_VERSION = "personal-season-v3"
 
 
 def species_key(observation: dict[str, Any]) -> str:
@@ -19,8 +19,11 @@ def species_key(observation: dict[str, Any]) -> str:
     return f"common:{str(observation.get('common_name') or 'unknown').strip().casefold()}"
 
 
-def observation_date(observation: dict[str, Any]) -> date | None:
-    for field in ("observed_on", "taken_at", "hike_date", "identified_at", "created_at"):
+def observation_date(observation: dict[str, Any], *, sighting_only: bool = False) -> date | None:
+    fields = ("observed_on", "taken_at", "hike_date")
+    if not sighting_only:
+        fields += ("identified_at", "created_at")
+    for field in fields:
         raw = observation.get(field)
         if not raw:
             continue
@@ -278,17 +281,18 @@ def build_field_briefing(
             continue
         seen_taxa.add(key)
         history = personal.get(key, [])
-        dated = [(item, observation_date(item)) for item in history]
+        dated = [(item, observation_date(item, sighting_only=True)) for item in history]
         dated = [(item, observed) for item, observed in dated if observed is not None]
         around_month = [pair for pair in dated if pair[1].month == target_date.month]
         at_place = [
             pair for pair in dated if str(pair[0].get("hike_id") or "") in place_hike_ids
         ]
         taxon_id = taxon.get("taxon_id") or taxon.get("species_taxon_id")
+        personal_days = int(taxon.get("personal_days") or 0)
         reasons: list[str] = []
         section = "Worth watching for"
         score = max(0, 40 - index)
-        if not history:
+        if not history and not taxon.get("collected"):
             section = "Missing from your Field Guide"
             reasons.append("Not yet in your confirmed Field Guide.")
             score += 80
@@ -302,7 +306,11 @@ def build_field_briefing(
                     + "."
                 )
                 score += 100
-        if at_place:
+        if personal_days:
+            if section == "Worth watching for":
+                section = "From your journal"
+            score += 60 + min(5 * personal_days, 25)
+        elif at_place:
             reasons.append(f"You recorded this at this place {len(at_place)} time{'s' if len(at_place) != 1 else ''}.")
             score += 45
         if taxon_id not in (None, "") and int(taxon_id) in active_quest_taxon_ids:
@@ -319,9 +327,14 @@ def build_field_briefing(
         nearby_reason = str(taxon.get("match_reason") or "").strip()
         reference_photo = taxon.get("reference_photo")
         if not isinstance(reference_photo, dict) or not str(reference_photo.get("url") or "").strip():
-            reference_photo_url = str(taxon.get("reference_photo_url") or "").strip()
+            reference_photo_url = str(taxon.get("reference_photo_url") or taxon.get("collection_photo_url") or "").strip()
             reference_photo = {"url": reference_photo_url, "attribution": "", "license_code": ""} if reference_photo_url else None
-        reasons.append(nearby_reason or "Reported nearby on iNaturalist during this part of the year.")
+        if nearby_reason:
+            reasons.append(nearby_reason)
+        elif personal_days:
+            reasons.append("You recorded this nearby during this part of the year.")
+        else:
+            reasons.append("Reported nearby on iNaturalist during this part of the year.")
         ranked.append(
             (
                 -score,
@@ -331,6 +344,8 @@ def build_field_briefing(
                     **_species_snapshot(taxon),
                     "section": section,
                     "score": score,
+                    "personal_days": personal_days,
+                    "personal_last_seen": taxon.get("personal_last_seen"),
                     "reasons": reasons,
                     "reference_photo": reference_photo,
                     "nearby_rank": taxon.get("nearby_rank") or index + 1,
@@ -338,10 +353,23 @@ def build_field_briefing(
             )
         )
     ranked.sort(key=lambda item: (item[0], item[1], item[2]))
-    recommendations = [item[3] for item in ranked[: max(1, min(limit, 50))]]
+    size = max(1, min(limit, 50))
+    candidates = [item[3] for item in ranked]
+    # Reserve room for both familiar species and community discoveries.
+    # Unused places go to the highest-scoring remaining candidates.
+    reserved = max(1, size // 3) if size > 1 else 0
+    local_keys = [item["key"] for item in candidates if item["personal_days"]]
+    other_keys = [item["key"] for item in candidates if not item["personal_days"]]
+    picks = set(local_keys[:reserved] + other_keys[:reserved])
+    for item in candidates:
+        if len(picks) >= size:
+            break
+        picks.add(item["key"])
+    recommendations = [item for item in candidates if item["key"] in picks]
     sections = []
     for label in (
         "Seasonal returns",
+        "From your journal",
         "Missing from your Field Guide",
         "Worth watching for",
         "Old friends",
@@ -355,7 +383,7 @@ def build_field_briefing(
         "sections": sections,
         "recommendation_count": len(recommendations),
         "guidance": (
-            "Nearby reporting frequency comes from iNaturalist and is not encounter probability. "
-            "Personal-history reasons use only your HikeJournal records."
+            "Your confirmed sightings count once per day for each species. "
+            "iNaturalist reports show how often people recorded a species nearby."
         ),
     }

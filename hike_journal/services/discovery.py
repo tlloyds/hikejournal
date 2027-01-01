@@ -11,6 +11,7 @@ from hike_journal.config import settings
 from hike_journal.domain.discovery import (
     DISCOVERY_ALGORITHM_VERSION,
     DISCOVERY_LIMIT,
+    PUBLIC_SNAPSHOT_VERSION,
     attach_discovery_reasons,
     attach_collection_progress,
     build_collection_index,
@@ -23,6 +24,7 @@ from hike_journal.domain.discovery import (
     seasonal_months,
 )
 from hike_journal.services.inat import InatRateLimitError, InatRequestError
+from hike_journal.services.personal_discovery import blend_taxa, seasonal_sightings
 from hike_journal.services.repositories import HikeJournalRepository
 
 
@@ -240,6 +242,11 @@ class SpeciesDiscoveryService:
         normalized_iconic_taxon = normalize_iconic_taxon(iconic_taxon)
         months = seasonal_months(target_date)
         observed_after = self._observed_after()
+        personal = seasonal_sightings(
+            observations, photos_by_id, area=area, radius_km=radius, months=months,
+            iconic_taxon=normalized_iconic_taxon,
+            since=date.fromisoformat(observed_after), today=self.now.date(),
+        )
         cache_key = discovery_cache_key(
             lat=float(area["lat"]),
             lng=float(area["lng"]),
@@ -273,7 +280,7 @@ class SpeciesDiscoveryService:
                 self.repository.upsert_species_discovery_snapshot(
                     {
                         "cache_key": cache_key,
-                        "algorithm_version": DISCOVERY_ALGORITHM_VERSION,
+                        "algorithm_version": PUBLIC_SNAPSHOT_VERSION,
                         "lat": round(float(area["lat"]), 3),
                         "lng": round(float(area["lng"]), 3),
                         "radius_km": radius,
@@ -292,13 +299,28 @@ class SpeciesDiscoveryService:
                     type(exc).__name__,
                     bool(snapshot),
                 )
-                if not snapshot:
+                if not snapshot and not personal:
                     raise
-                taxa = list(snapshot.get("taxa") or [])
-                fetched_at = str(snapshot.get("fetched_at") or self.now.isoformat())
-                from_cache = True
+                taxa = list((snapshot or {}).get("taxa") or [])
+                fetched_at = str((snapshot or {}).get("fetched_at") or "")
+                from_cache = bool(snapshot)
+        # Shared snapshots and coverage describe only iNaturalist. Personal
+        # records are blended afresh, including on a public cache hit.
+        provider = "iNaturalist"
+        guidance = "Reporting frequency is not a probability of encounter."
+        density = classify_data_density(taxa)
+        if personal and taxa:
+            provider = "HikeJournal + iNaturalist"
+            guidance = "Your seasonal sightings and nearby iNaturalist reports suggest what to look for."
+        elif personal:
+            provider = "HikeJournal"
+            guidance = "These suggestions come from your confirmed seasonal sightings."
+            if not fetched_at:
+                density["message"] = "iNaturalist is unavailable. Showing matches from your journal."
         collection = build_collection_index(observations, photos_by_id)
-        progress = attach_collection_progress(taxa, collection)
+        progress = attach_collection_progress(
+            blend_taxa(taxa, personal, result_limit), collection, personal=personal,
+        )
         period_label = _period_label(months)
         progress["taxa"] = attach_discovery_reasons(
             progress["taxa"],
@@ -326,20 +348,20 @@ class SpeciesDiscoveryService:
                 "result_limit": result_limit,
             },
             "source": {
-                "provider": "iNaturalist",
+                "provider": provider,
                 "algorithm_version": DISCOVERY_ALGORITHM_VERSION,
                 "fetched_at": fetched_at,
                 "from_cache": from_cache,
-                "guidance": "Reporting frequency is not a probability of encounter.",
+                "guidance": guidance,
             },
-            "data_density": classify_data_density(taxa),
+            "data_density": density,
             **progress,
         }
         logger.info(
             "species_discovery request_key=%s cache_hit=%s response_taxa=%d latency_ms=%d",
             cache_key[:16],
             from_cache,
-            len(taxa),
+            len(progress["taxa"]),
             round((time.monotonic() - started_at) * 1000),
         )
         return payload
@@ -360,8 +382,18 @@ class SpeciesDiscoveryService:
             )
         ]
         collection = build_collection_index(observations, photos_by_id)
-        progress = attach_collection_progress(taxa, collection, focus_taxon_ids=focus_ids)
-        period_label = _period_label(tuple(quest.get("months") or []))
+        months = tuple(quest.get("months") or [])
+        # Keep the saved list and focus order frozen. Recompute only the
+        # owner's evidence so corrections and deleted photos are respected.
+        personal = seasonal_sightings(
+            observations, photos_by_id,
+            area={"id": quest.get("location_id"), "lat": quest.get("lat"), "lng": quest.get("lng")},
+            radius_km=int(quest.get("radius_km") or 10), months=months,
+            iconic_taxon=quest.get("iconic_taxon"),
+            since=date.fromisoformat(self._observed_after()), today=self.now.date(),
+        )
+        progress = attach_collection_progress(taxa, collection, focus_taxon_ids=focus_ids, personal=personal)
+        period_label = _period_label(months)
         progress["taxa"] = attach_discovery_reasons(
             progress["taxa"],
             area_name=str(quest.get("area_name") or "Selected area"),

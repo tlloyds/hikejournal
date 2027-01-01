@@ -8,7 +8,9 @@ import re
 from typing import Any
 
 
-DISCOVERY_ALGORITHM_VERSION = "inat-frequency-v2"
+PUBLIC_SNAPSHOT_VERSION = "inat-frequency-v2"
+DISCOVERY_ALGORITHM_VERSION = "seasonal-discovery-v3"
+JOURNAL_BAND = "From your journal"
 DISCOVERY_LIMIT = 50
 DISCOVERY_EXPANDED_LIMIT = 100
 DISCOVERY_LIMITS = (DISCOVERY_LIMIT, DISCOVERY_EXPANDED_LIMIT)
@@ -125,7 +127,7 @@ def discovery_cache_key(
     limit: int = DISCOVERY_LIMIT,
 ) -> str:
     payload = {
-        "algorithm": DISCOVERY_ALGORITHM_VERSION,
+        "algorithm": PUBLIC_SNAPSHOT_VERSION,
         "lat": round(float(lat), 3),
         "lng": round(float(lng), 3),
         "radius_km": int(radius_km),
@@ -342,6 +344,8 @@ def build_collection_index(
 ) -> dict[int | str, dict[str, Any]]:
     collection: dict[int | str, dict[str, Any]] = {}
     for observation in observations:
+        if observation.get("status", "confirmed") != "confirmed":
+            continue
         taxon_id = credited_species_taxon_id(observation)
         parent_key = infraspecies_parent_key(observation)
         credit_keys: list[int | str] = []
@@ -369,8 +373,10 @@ def attach_collection_progress(
     collection: dict[int | str, dict[str, Any]],
     *,
     focus_taxon_ids: list[int] | None = None,
+    personal: dict[int, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     focus_order = {int(taxon_id): index + 1 for index, taxon_id in enumerate(focus_taxon_ids or [])}
+    personal = personal or {}
     enriched: list[dict[str, Any]] = []
     for item in taxa:
         taxon_id = int(item["taxon_id"])
@@ -379,22 +385,25 @@ def attach_collection_progress(
             scientific_key = scientific_species_key(str(item.get("scientific_name") or ""))
             if scientific_key is not None:
                 collected = collection.get(scientific_key)
+        local = personal.get(taxon_id)
         enriched.append(
             {
                 **item,
-                "collected": collected is not None,
-                "collected_at": (collected or {}).get("collected_at"),
-                "collection_photo_url": (collected or {}).get("collection_photo_url"),
+                "personal_days": local["personal_days"] if local else 0,
+                "personal_last_seen": local["personal_last_seen"] if local else None,
+                "collected": collected is not None or local is not None,
+                "collected_at": local["personal_last_seen"] if local else (collected or {}).get("collected_at"),
+                "collection_photo_url": (local or collected or {}).get("collection_photo_url"),
                 "focus_order": focus_order.get(taxon_id),
                 "pending_credit": False,
             }
         )
-    enriched.sort(
-        key=lambda item: (
-            bool(item["collected"]),
-            int(item.get("nearby_rank") or 0),
+    # Keep the blended order on Nearby. Saved checklists and lists
+    # without local evidence still put uncollected species first.
+    if focus_taxon_ids is not None or not personal:
+        enriched.sort(
+            key=lambda item: (bool(item["collected"]), int(item.get("nearby_rank") or 0))
         )
-    )
     collected_count = sum(1 for item in enriched if item["collected"])
     return {
         "taxa": enriched,
@@ -415,18 +424,30 @@ def attach_discovery_reasons(
 ) -> list[dict[str, Any]]:
     place = area_name.strip() or "the selected area"
     period = period_label.strip() or "the selected season"
-    return [
-        {
-            **item,
-            "match_reason": (
-                f"Shown because iNaturalist has {int(item.get('observation_count') or 0):,} "
-                f"research-grade report{'s' if int(item.get('observation_count') or 0) != 1 else ''} "
-                f"within {int(radius_km)} km of {place} during {period}. "
-                "Both the location and date window are applied."
-            ),
-        }
-        for item in taxa
-    ]
+    result = []
+    for item in taxa:
+        reasons = []
+        days = item.get("personal_days") or 0
+        if days == 1:
+            reasons.append(f"You recorded this near {place} on {item['personal_last_seen']}.")
+        elif days:
+            reasons.append(
+                f"You recorded this near {place} on {days} days during {period}, "
+                f"most recently on {item['personal_last_seen']}."
+            )
+        if item.get("frequency_band") == JOURNAL_BAND:
+            if not days:
+                reasons.append("This target came from your journal when you saved the quest.")
+        else:
+            count = int(item.get("observation_count") or 0)
+            reasons.append(
+                f"iNaturalist has {count:,} research-grade report{'s' if count != 1 else ''} "
+                f"within {int(radius_km)} km of {place} during {period}."
+            )
+            if not days:
+                reasons.append("Both the location and date window are applied.")
+        result.append({**item, "match_reason": " ".join(reasons)})
+    return result
 
 
 def classify_data_density(taxa: list[dict[str, Any]]) -> dict[str, Any]:

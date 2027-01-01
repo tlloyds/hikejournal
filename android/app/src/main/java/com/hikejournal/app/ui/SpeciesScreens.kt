@@ -1269,15 +1269,17 @@ internal fun DiscoveryTaxonPreviewDialog(
         },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                AsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(previewImageUrl)
-                        .crossfade(true)
-                        .build(),
-                    contentDescription = "${taxon.commonName} in color",
-                    modifier = Modifier.fillMaxWidth().height(320.dp),
-                    contentScale = ContentScale.Crop,
-                )
+                if (previewImageUrl.isNotBlank()) {
+                    AsyncImage(
+                        model = ImageRequest.Builder(LocalContext.current)
+                            .data(previewImageUrl)
+                            .crossfade(true)
+                            .build(),
+                        contentDescription = "${taxon.commonName} in color",
+                        modifier = Modifier.fillMaxWidth().height(320.dp),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
                 if (taxon.collected && !taxon.collectionPhotoUrl.isNullOrBlank()) {
                     Text(
                         listOf(
@@ -1349,7 +1351,7 @@ internal fun DiscoveryTaxonPreviewDialog(
                             onMap()
                         },
                     ) {
-                        Text("Map sightings")
+                        Text("iNaturalist map")
                     }
                 }
                 TextButton(onClick = onDismiss) { Text("Close") }
@@ -1555,7 +1557,7 @@ private fun NearbyControls(
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
         Text("Choose the ground you will walk", style = MaterialTheme.typography.headlineMedium, color = Ink)
         Text(
-            "Lists use seasonally nearby iNaturalist reports—not a promise that a species will appear.",
+            "Explore your seasonal sightings alongside nearby iNaturalist reports.",
             style = MaterialTheme.typography.bodyMedium,
             color = InkMuted,
             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
@@ -1815,7 +1817,10 @@ internal fun questTargetPrompt(selectedCount: Int): String {
     return if (selectedCount <= 0) "Pick at least 1" else "Save quest"
 }
 
-internal fun discoveryStatusLabel(collected: Boolean, frequencyBand: String): String {
+internal fun discoveryStatusLabel(collected: Boolean, frequencyBand: String, personalDays: Int = 0): String {
+    if (personalDays > 0) {
+        return "YOUR JOURNAL · $personalDays ${if (personalDays == 1) "DAY" else "DAYS"} NEARBY"
+    }
     val band = frequencyBand.ifBlank { "Nearby record" }.uppercase(Locale.US)
     return if (collected) "COLLECTED · $band" else band
 }
@@ -1874,9 +1879,9 @@ private fun DiscoverySpeciesRow(
                     )
                 }
             }
-            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Column(Modifier.weight(1f).padding(start = 14.dp).clickable(onClick = onPreview)) {
                 Text(
-                    discoveryStatusLabel(taxon.collected, taxon.frequencyBand),
+                    discoveryStatusLabel(taxon.collected, taxon.frequencyBand, taxon.personalDays),
                     style = MaterialTheme.typography.labelSmall,
                     color = if (taxon.collected) Moss else TrailText,
                 )
@@ -1887,7 +1892,13 @@ private fun DiscoverySpeciesRow(
                     color = InkMuted,
                     maxLines = 1,
                 )
-                if (taxon.pendingCredit) {
+                if (taxon.personalDays > 0 && taxon.observationCount > 0) {
+                    Text(
+                        "${taxon.frequencyBand} on iNaturalist",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Moss,
+                    )
+                } else if (taxon.pendingCredit) {
                     Text("PENDING CREDIT", style = MaterialTheme.typography.labelSmall, color = Trail)
                 } else if (!taxon.collected && taxon.referencePhoto?.attribution?.isNotBlank() == true) {
                     Text(

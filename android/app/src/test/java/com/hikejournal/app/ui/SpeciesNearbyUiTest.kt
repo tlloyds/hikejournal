@@ -34,6 +34,12 @@ class SpeciesNearbyUiTest {
     }
 
     @Test
+    fun `nearby personal evidence is distinct from collection elsewhere`() {
+        assertEquals("YOUR JOURNAL · 1 DAY NEARBY", discoveryStatusLabel(true, "Often reported", 1))
+        assertEquals("YOUR JOURNAL · 3 DAYS NEARBY", discoveryStatusLabel(true, "From your journal", 3))
+    }
+
+    @Test
     fun `nearby life-group picker uses readable labels`() {
         assertEquals("All life", iconicTaxonLabel(null))
         assertEquals("Plants", iconicTaxonLabel("Plantae"))

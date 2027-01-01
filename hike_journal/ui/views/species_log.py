@@ -15,6 +15,7 @@ from hike_journal.domain.discovery import (
 )
 from hike_journal.domain.species_filters import SPECIES_TYPE_OPTIONS
 from hike_journal.services.discovery import SpeciesDiscoveryService
+from hike_journal.services.personal_discovery import discovery_history
 from hike_journal.services.inat import InatClient, InatRateLimitError, InatRequestError
 from hike_journal.services.repositories import HikeJournalRepository
 from hike_journal.ui.components import get_photo_thumbnail_url, section_heading
@@ -72,6 +73,11 @@ def _build_discovery_species_row_html(
     else:
         image_markup = "<div class='field-quest-image-fallback'>No image</div>"
     attribution_copy = f" · {escape(attribution)}" if attribution and not collected else ""
+    evidence = []
+    if days := item.get("personal_days"):
+        evidence.append(f"You saw this nearby on {int(days)} {'day' if days == 1 else 'days'}")
+    if reports := item.get("observation_count"):
+        evidence.append(f"{int(reports):,} research-grade {'report' if reports == 1 else 'reports'} nearby")
     match_reason = str(item.get("match_reason") or "").strip()
     wikipedia_url = str(item.get("wikipedia_url") or "").strip()
     wikipedia_summary = str(item.get("wikipedia_summary") or "").strip()
@@ -98,8 +104,7 @@ def _build_discovery_species_row_html(
         f'<div class="field-quest-species-kicker">{escape(status)} {focus_copy}</div>'
         f'<div class="field-quest-species-name">{escape(str(item.get("common_name") or "Unknown species"))}</div>'
         f'<div class="field-quest-species-scientific">{escape(str(item.get("scientific_name") or ""))}</div>'
-        f'<div class="field-quest-species-meta">{int(item.get("observation_count") or 0):,} '
-        f"research-grade reports nearby{attribution_copy}</div>"
+        f'<div class="field-quest-species-meta">{" · ".join(evidence)}{attribution_copy}</div>'
         f"{context_markup}"
         "</div>"
         f'<div class="field-quest-species-rank">{int(item.get("nearby_rank") or 0):02d}</div>'
@@ -311,7 +316,7 @@ def _render_nearby_mode(
     if nearby["data_density"]["message"]:
         st.warning(nearby["data_density"]["message"])
     if not nearby["taxa"]:
-        st.info("No research-grade species reports matched this area and season.")
+        st.info("No journal sightings or iNaturalist reports matched this area and season.")
         return
 
     focus_state_key = "species_nearby_focus_ids"
@@ -393,10 +398,11 @@ def _render_nearby_mode(
     ):
         st.session_state[focus_state_key] = []
         st.rerun()
-    action_cols[2].caption(
-        f"Source refreshed {nearby['source']['fetched_at'][:10]}"
-        + (" · cached result" if nearby["source"]["from_cache"] else "")
-    )
+    if fetched_at := nearby["source"]["fetched_at"]:
+        action_cols[2].caption(
+            f"iNaturalist refreshed {fetched_at[:10]}"
+            + (" · cached result" if nearby["source"]["from_cache"] else "")
+        )
     _render_discovery_species_rows(
         nearby["taxa"],
         show_focus=True,
@@ -694,7 +700,7 @@ def render_species_log_view(
         ),
         "Nearby": (
             "Seasonal field reports",
-            "Choose a saved trail to see which species are reported there most often this season.",
+            "Choose a trail to see your seasonal sightings alongside nearby iNaturalist reports.",
         ),
         "Field Quests": (
             "Field quests",
@@ -713,6 +719,15 @@ def render_species_log_view(
     species_rows = species_log_context.get("species_rows", [])
     representative_observations = species_log_context.get("representative_observations", {})
     posted_observations = species_log_context.get("posted_observations", [])
+    if selected_mode in {"Nearby", "Field Quests"}:
+        species_log_context = {
+            **species_log_context,
+            "confirmed_observations": discovery_history(
+                species_log_context.get("confirmed_observations") or [],
+                species_log_context.get("photos_by_id") or {},
+                {str(hike["id"]): hike for hike in hikes},
+            ),
+        }
     if selected_mode == "Nearby":
         _render_nearby_mode(repository, hikes, species_log_context)
         return
